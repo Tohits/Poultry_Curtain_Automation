@@ -3,21 +3,41 @@
  * Smart Poultry Farm Curtain Automation - NodeMCU ESP8266 Firmware
  * Microcontroller: NodeMCU ESP8266 (ESP-12E / ESP-12F)
  * Hardware Driver: TWO SEPARATE SINGLE-CHANNEL RELAY MODULES
- *                  - Relay 1 (OPEN):  NodeMCU D1 / GPIO5
- *                  - Relay 2 (CLOSE): NodeMCU D2 / GPIO4
- * Electrical Output: Low-Voltage Signals to Interlocked 230V AC Motor Reversing Contactor
+ * Features: Wi-Fi Captive Portal Access Point (192.168.4.1) for Easy Setup & EEPROM Storage
  * ======================================================================================
  */
 
 #include <ESP8266WiFi.h>
+#include <DNSServer.h>
+#include <ESP8266WebServer.h>
+#include <EEPROM.h>
 #include <WiFiClientSecure.h>
 #include <WebSocketsClient.h>
 #include <ArduinoJson.h>
 #include "config.h"
 
 // ==========================================
-// SYSTEM ENUMS & STATE STRUCTURES
+// EEPROM STORAGE STRUCTURE
 // ==========================================
+struct ConfigSettings {
+    char wifi_ssid[32];
+    char wifi_password[64];
+    char ws_host[64];
+    char jwt_token[128];
+    uint8_t magic; // Magic byte (0x42) to verify valid EEPROM configuration
+};
+
+ConfigSettings sysConfig;
+
+// Captive Portal Objects
+DNSServer dnsServer;
+ESP8266WebServer server(80);
+const byte DNS_PORT = 53;
+
+bool captivePortalActive = false;
+unsigned long captivePortalStartTime = 0;
+
+// Motor & System Enums
 enum MotorState {
     MOTOR_STOPPED = 0,
     MOTOR_OPENING = 1,
@@ -26,10 +46,9 @@ enum MotorState {
     MOTOR_HOMING  = 4
 };
 
-// Global State Variables
 WebSocketsClient webSocket;
 MotorState currentMotorState = MOTOR_STOPPED;
-MotorState pendingMotorState = MOTOR_STOPPED; // State requested after direction dead-time pause
+MotorState pendingMotorState = MOTOR_STOPPED;
 
 volatile int32_t encoderCount = 0;
 int32_t lastEncoderCount = 0;
@@ -37,13 +56,12 @@ int32_t targetEncoderCount = 0;
 int currentPositionPercent = 0;
 int targetPositionPercent = 0;
 
-// Position Validation State (False on reset / power cycle)
 bool isCalibrated = false;
 bool isFaulted = false;
 String faultReason = "";
 bool isAuthenticated = false;
 
-// Timers and Non-Blocking Management
+// Timers
 unsigned long lastEncoderPulseTime = 0;
 unsigned long motorStartTime = 0;
 unsigned long stateChangeTime = 0;
@@ -51,14 +69,133 @@ unsigned long lastHeartbeatTime = 0;
 unsigned long lastWiFiCheckTime = 0;
 unsigned long wsReconnectInterval = WS_MIN_RECONNECT_INTERVAL_MS;
 
-// Relay Output Status Tracker
 bool openRelayActive = false;
 bool closeRelayActive = false;
 
 // ==========================================
-// HARDWARE INTERRUPT SERVICE ROUTINES (ISR)
+// EEPROM HELPER FUNCTIONS
 // ==========================================
-// Quadrature Encoder Decoding ISR
+void loadEEPROMConfig() {
+    EEPROM.begin(EEPROM_SIZE);
+    EEPROM.get(0, sysConfig);
+
+    if (sysConfig.magic != 0x42) {
+        Serial.println("[EEPROM] No valid settings found. Loading defaults...");
+        strncpy(sysConfig.wifi_ssid, "", sizeof(sysConfig.wifi_ssid));
+        strncpy(sysConfig.wifi_password, "", sizeof(sysConfig.wifi_password));
+        strncpy(sysConfig.ws_host, DEFAULT_WS_HOST, sizeof(sysConfig.ws_host));
+        strncpy(sysConfig.jwt_token, DEFAULT_JWT_TOKEN, sizeof(sysConfig.jwt_token));
+        sysConfig.magic = 0x42;
+    } else {
+        Serial.println("[EEPROM] Loaded valid settings from flash memory.");
+        Serial.printf("  SSID: %s\n", sysConfig.wifi_ssid);
+        Serial.printf("  WS Host: %s\n", sysConfig.ws_host);
+    }
+}
+
+void saveEEPROMConfig() {
+    sysConfig.magic = 0x42;
+    EEPROM.put(0, sysConfig);
+    EEPROM.commit();
+    Serial.println("[EEPROM] Settings successfully saved to flash!");
+}
+
+// ==========================================
+// CAPTIVE PORTAL WEB SERVER HANDLERS
+// ==========================================
+String generatePortalHTML() {
+    int n = WiFi.scanNetworks();
+    String options = "";
+    for (int i = 0; i < n; ++i) {
+        options += "<option value='" + WiFi.SSID(i) + "'>" + WiFi.SSID(i) + " (" + String(WiFi.RSSI(i)) + " dBm)</option>";
+    }
+
+    String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'>"
+                  "<title>Poultry Curtain Wi-Fi Setup</title>"
+                  "<style>"
+                  "body{font-family:Arial,sans-serif;background:#0f172a;color:#f8fafc;padding:20px;margin:0;}"
+                  ".card{background:#1e293b;border-radius:12px;padding:24px;max-width:400px;margin:auto;box-shadow:0 10px 15px -3px rgba(0,0,0,0.5);}"
+                  "h2{color:#10b981;margin-top:0;}"
+                  "label{display:block;margin-top:12px;font-size:14px;color:#94a3b8;}"
+                  "input,select{width:100%;padding:10px;margin-top:4px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#fff;box-sizing:border-box;}"
+                  "button{width:100%;background:#10b981;color:#fff;border:none;padding:12px;margin-top:20px;border-radius:6px;font-weight:bold;cursor:pointer;}"
+                  "button:hover{background:#059669;}"
+                  "</style></head><body>"
+                  "<div class='card'>"
+                  "<h2>Poultry Curtain Wi-Fi Setup</h2>"
+                  "<p style='font-size:13px;color:#94a3b8;'>Connect NodeMCU to your farm Wi-Fi network.</p>"
+                  "<form action='/save' method='POST'>"
+                  "<label>Select Farm Wi-Fi Network:</label>"
+                  "<select name='ssid'>" + options + "</select>"
+                  "<label>Wi-Fi Password:</label>"
+                  "<input type='password' name='pass' placeholder='Enter password'>"
+                  "<label>Render WebSocket Host (Domain):</label>"
+                  "<input type='text' name='host' value='" + String(sysConfig.ws_host) + "'>"
+                  "<label>Device Token:</label>"
+                  "<input type='text' name='token' value='" + String(sysConfig.jwt_token) + "'>"
+                  "<button type='submit'>Save & Connect</button>"
+                  "</form></div></body></html>";
+    return html;
+}
+
+void handlePortalRoot() {
+    server.send(200, "text/html", generatePortalHTML());
+}
+
+void handlePortalSave() {
+    if (server.hasArg("ssid") && server.hasArg("pass")) {
+        String reqSsid = server.arg("ssid");
+        String reqPass = server.arg("pass");
+        String reqHost = server.arg("host");
+        String reqToken = server.arg("token");
+
+        strncpy(sysConfig.wifi_ssid, reqSsid.c_str(), sizeof(sysConfig.wifi_ssid));
+        strncpy(sysConfig.wifi_password, reqPass.c_str(), sizeof(sysConfig.wifi_password));
+        if (reqHost.length() > 0) strncpy(sysConfig.ws_host, reqHost.c_str(), sizeof(sysConfig.ws_host));
+        if (reqToken.length() > 0) strncpy(sysConfig.jwt_token, reqToken.c_str(), sizeof(sysConfig.jwt_token));
+
+        saveEEPROMConfig();
+
+        String resp = "<!DOCTYPE html><html><body style='background:#0f172a;color:#10b981;font-family:Arial;text-align:center;padding:50px;'>"
+                      "<h2>Configuration Saved!</h2><p style='color:#94a3b8;'>NodeMCU is restarting and connecting to " + reqSsid + "...</p></body></html>";
+        server.send(200, "text/html", resp);
+        delay(2000);
+        ESP.restart();
+    } else {
+        server.send(400, "text/plain", "Bad Request");
+    }
+}
+
+void startCaptivePortal() {
+    Serial.println("\n[CAPTIVE PORTAL] Starting Access Point mode...");
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.softAP(AP_SSID, AP_PASSWORD);
+
+    IPAddress apIP(192, 168, 4, 1);
+    IPAddress netMsk(255, 255, 255, 0);
+    WiFi.softAPConfig(apIP, apIP, netMsk);
+
+    dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
+    dnsServer.start(DNS_PORT, "*", apIP); // Redirect all domain queries to Captive Portal
+
+    server.on("/", handlePortalRoot);
+    server.on("/save", HTTP_POST, handlePortalSave);
+    server.onNotFound(handlePortalRoot); // Catch-all for mobile captive portal modals
+    server.begin();
+
+    captivePortalActive = true;
+    captivePortalStartTime = millis();
+
+    Serial.println("==================================================");
+    Serial.printf("CAPTIVE PORTAL ACCESS POINT ACTIVE\n");
+    Serial.printf("Connect smartphone to Wi-Fi: %s (Pass: %s)\n", AP_SSID, AP_PASSWORD);
+    Serial.printf("Portal Web Address: http://192.168.4.1\n");
+    Serial.println("==================================================");
+}
+
+// ==========================================
+// HARDWARE INTERRUPTS & RELAY LOGIC
+// ==========================================
 void ICACHE_RAM_ATTR handleEncoderISR() {
     static uint8_t lastState = 0;
     uint8_t pinA = digitalRead(PIN_ENCODER_A);
@@ -66,9 +203,6 @@ void ICACHE_RAM_ATTR handleEncoderISR() {
     uint8_t currentState = (pinA << 1) | pinB;
 
     if (currentState != lastState) {
-        // Quadrature state transition table
-        // 00 -> 01 -> 11 -> 10 (Forward - Opening)
-        // 00 -> 10 -> 11 -> 01 (Reverse - Closing)
         if ((lastState == 0b00 && currentState == 0b01) ||
             (lastState == 0b01 && currentState == 0b11) ||
             (lastState == 0b11 && currentState == 0b10) ||
@@ -85,14 +219,8 @@ void ICACHE_RAM_ATTR handleEncoderISR() {
     }
 }
 
-// ==========================================
-// RELAY CONTROL & SOFTWARE INTERLOCKS
-// ==========================================
-// Set physical states for the TWO SINGLE-CHANNEL RELAY MODULES
 void setRelayOutputs(bool openOn, bool closeOn) {
-    // CRITICAL REQUIREMENT 3: Never activate both relays simultaneously!
     if (openOn && closeOn) {
-        // Immediate hardware override to prevent contactor short circuit
         digitalWrite(PIN_OPEN_RELAY, RELAY_STATE_OFF);
         digitalWrite(PIN_CLOSE_RELAY, RELAY_STATE_OFF);
         openRelayActive = false;
@@ -104,15 +232,10 @@ void setRelayOutputs(bool openOn, bool closeOn) {
     openRelayActive = openOn;
     closeRelayActive = closeOn;
 
-    // Apply configurable Active-LOW / Active-HIGH relay logic
     digitalWrite(PIN_OPEN_RELAY, openOn ? RELAY_STATE_ON : RELAY_STATE_OFF);
     digitalWrite(PIN_CLOSE_RELAY, closeOn ? RELAY_STATE_ON : RELAY_STATE_OFF);
-
-    Serial.printf("[RELAYS] Relay 1 OPEN (GPIO5): %s | Relay 2 CLOSE (GPIO4): %s\n",
-                  openOn ? "ON" : "OFF", closeOn ? "ON" : "OFF");
 }
 
-// Immediately de-energize both single-channel relay modules (OFF/OFF)
 void safeStopMotor() {
     setRelayOutputs(false, false);
     if (currentMotorState != MOTOR_FAULT) {
@@ -121,16 +244,12 @@ void safeStopMotor() {
     pendingMotorState = MOTOR_STOPPED;
 }
 
-// ==========================================
-// FAULT HANDLING & EMERGENCY SHUTDOWN
-// ==========================================
-// REQUIREMENT 7: On emergency stop, encoder failure, motor timeout or fault, deactivate both outputs
 void triggerFault(String reason) {
-    safeStopMotor(); // Deactivates BOTH single-channel relays immediately
+    safeStopMotor();
     currentMotorState = MOTOR_FAULT;
     isFaulted = true;
     faultReason = reason;
-    Serial.printf("[FAULT TRIGGERED] System Halted. Reason: %s\n", reason.c_str());
+    Serial.printf("[FAULT TRIGGERED] System Halted: %s\n", reason.c_str());
     sendStatusUpdate();
 }
 
@@ -138,13 +257,9 @@ void clearFault() {
     isFaulted = false;
     faultReason = "";
     currentMotorState = MOTOR_STOPPED;
-    Serial.println("[FAULT CLEARED] Fault state reset. Relays remain OFF.");
     sendStatusUpdate();
 }
 
-// ==========================================
-// POSITION CALCULATION & CONVERSION
-// ==========================================
 int calculatePositionPercent(int32_t count) {
     if (count <= ENCODER_MIN_COUNT) return 0;
     if (count >= ENCODER_MAX_COUNT) return 100;
@@ -156,42 +271,25 @@ int32_t calculateTargetCount(int percent) {
     return ENCODER_MIN_COUNT + (int32_t)(((float)percent / 100.0) * (float)(ENCODER_MAX_COUNT - ENCODER_MIN_COUNT));
 }
 
-// ==========================================
-// MOTOR DIRECTION CONTROL MACHINE
-// ==========================================
 void requestMotorMovement(MotorState desiredState) {
-    if (isFaulted) {
-        Serial.println("[MOTOR REJECTED] System is in FAULT state!");
-        return;
-    }
-
-    // REQUIREMENT 9: Never resume motor operation automatically after reset without position validation
-    if (!isCalibrated && desiredState != MOTOR_HOMING) {
-        Serial.println("[MOTOR REJECTED] Unvalidated position after reset. Homing required prior to position commands.");
-        return;
-    }
-
+    if (isFaulted) return;
+    if (!isCalibrated && desiredState != MOTOR_HOMING) return;
     if (desiredState == currentMotorState) return;
 
-    // Direct Stop Request
     if (desiredState == MOTOR_STOPPED) {
         safeStopMotor();
         sendStatusUpdate();
         return;
     }
 
-    // REQUIREMENT 4: Before changing direction, deactivate both relays and wait at least 500 ms
     if ((currentMotorState == MOTOR_OPENING && desiredState == MOTOR_CLOSING) ||
         (currentMotorState == MOTOR_CLOSING && desiredState == MOTOR_OPENING)) {
-
-        Serial.printf("[DEAD-TIME PAUSE] Reversing direction. Deactivating both relays for %d ms...\n", MOTOR_DEAD_TIME_MS);
-        safeStopMotor(); // Both relays OFF
+        safeStopMotor();
         pendingMotorState = desiredState;
         stateChangeTime = millis();
         return;
     }
 
-    // Safe startup from STOPPED
     if (currentMotorState == MOTOR_STOPPED) {
         executeStateTransition(desiredState);
     }
@@ -204,24 +302,20 @@ void executeStateTransition(MotorState nextState) {
     lastEncoderCount = encoderCount;
 
     if (nextState == MOTOR_OPENING) {
-        Serial.println("[MOTOR EXECUTE] Opening: Relay 1 (OPEN) = ON, Relay 2 (CLOSE) = OFF");
         setRelayOutputs(true, false);
     } else if (nextState == MOTOR_CLOSING || nextState == MOTOR_HOMING) {
-        Serial.println(nextState == MOTOR_HOMING ?
-                       "[MOTOR EXECUTE] Homing: Relay 1 (OPEN) = OFF, Relay 2 (CLOSE) = ON" :
-                       "[MOTOR EXECUTE] Closing: Relay 1 (OPEN) = OFF, Relay 2 (CLOSE) = ON");
         setRelayOutputs(false, true);
     }
     sendStatusUpdate();
 }
 
 // ==========================================
-// WEBSOCKET COMMUNICATION & MESSAGING
+// WEBSOCKET TELEMETRY
 // ==========================================
 void sendStatusUpdate() {
     if (!webSocket.isConnected() || !isAuthenticated) return;
 
-    StaticJsonDocument<256> doc;
+    StaticJsonDocument<384> doc;
     doc["type"] = "STATUS";
     doc["deviceId"] = DEVICE_ID;
     doc["position"] = currentPositionPercent;
@@ -240,6 +334,9 @@ void sendStatusUpdate() {
     doc["calibrated"] = isCalibrated;
     doc["fault"] = isFaulted;
     doc["faultReason"] = faultReason;
+
+    doc["wifiSsid"] = WiFi.SSID();
+    doc["ipAddress"] = WiFi.localIP().toString();
 
     String jsonString;
     serializeJson(doc, jsonString);
@@ -265,53 +362,39 @@ void handleWebSocketMessage(uint8_t * payload, size_t length) {
     StaticJsonDocument<512> doc;
     DeserializationError error = deserializeJson(doc, payload, length);
 
-    if (error) {
-        Serial.printf("[JSON ERROR] Failed to parse WebSocket payload: %s\n", error.c_str());
-        return;
-    }
+    if (error) return;
 
     const char* type = doc["type"] | "";
     const char* commandId = doc["commandId"] | "";
-
-    Serial.printf("[WS RECV] Type: %s\n", type);
 
     if (strcmp(type, "AUTH_RESPONSE") == 0) {
         bool authSuccess = doc["success"] | false;
         if (authSuccess) {
             isAuthenticated = true;
             wsReconnectInterval = WS_MIN_RECONNECT_INTERVAL_MS;
-            Serial.println("[AUTH SUCCESS] Device authenticated with cloud gateway.");
+            Serial.println("[AUTH SUCCESS] Device authenticated.");
             sendStatusUpdate();
         } else {
             isAuthenticated = false;
-            String msg = doc["message"] | "Auth failed";
-            Serial.printf("[AUTH REJECTED] %s\n", msg.c_str());
         }
     }
     else if (strcmp(type, "SET_POSITION") == 0) {
-        // REQUIREMENT 9 check: Position validation after reset
         if (!isCalibrated) {
             sendCommandResult(commandId, false, "Position unvalidated after reset. Run Homing procedure first.");
             return;
         }
 
-        if (!doc.containsKey("target")) {
-            sendCommandResult(commandId, false, "Missing 'target' position value");
-            return;
-        }
+        if (!doc.containsKey("target")) return;
 
         int target = doc["target"];
-        if (target < 0 || target > 100) {
-            sendCommandResult(commandId, false, "Target position must be between 0 and 100%");
-            return;
-        }
+        if (target < 0 || target > 100) return;
 
         targetPositionPercent = target;
         targetEncoderCount = calculateTargetCount(target);
 
         if (abs(targetEncoderCount - encoderCount) <= POSITION_TOLERANCE) {
             safeStopMotor();
-            sendCommandResult(commandId, true, "Already at requested target position");
+            sendCommandResult(commandId, true, "Already at target position");
             return;
         }
 
@@ -325,7 +408,7 @@ void handleWebSocketMessage(uint8_t * payload, size_t length) {
     }
     else if (strcmp(type, "STOP") == 0) {
         safeStopMotor();
-        sendCommandResult(commandId, true, "Emergency stop requested. Motor halted.");
+        sendCommandResult(commandId, true, "Emergency stop executed.");
     }
     else if (strcmp(type, "START_HOMING") == 0) {
         isCalibrated = false;
@@ -341,25 +424,18 @@ void handleWebSocketMessage(uint8_t * payload, size_t length) {
 void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
     switch (type) {
         case WStype_DISCONNECTED:
-            Serial.println("[WS DISCONNECTED] Connection to cloud gateway lost!");
             isAuthenticated = false;
-            // REQUIREMENT 8: On Wi-Fi / WebSocket disconnection, do not accept new commands;
-            // an existing operation may finish only under local hardware safety supervision.
-            Serial.println("[WS NOTICE] Disconnected. In-flight movement supervised by local limits and encoder checks.");
             break;
 
         case WStype_CONNECTED:
-            Serial.printf("[WS CONNECTED] Connected to %s\n", WS_HOST);
-            // Send AUTH Token immediately
             {
                 StaticJsonDocument<256> authDoc;
                 authDoc["type"] = "AUTH";
-                authDoc["token"] = DEVICE_JWT_TOKEN;
+                authDoc["token"] = strlen(sysConfig.jwt_token) > 0 ? sysConfig.jwt_token : DEFAULT_JWT_TOKEN;
                 authDoc["deviceId"] = DEVICE_ID;
                 String authPayload;
                 serializeJson(authDoc, authPayload);
                 webSocket.sendTXT(authPayload);
-                Serial.println("[AUTH SENT] Transmitted device token.");
             }
             break;
 
@@ -367,21 +443,12 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
             handleWebSocketMessage(payload, length);
             break;
 
-        case WStype_BIN:
-        case WStype_ERROR:
-        case WStype_FRAGMENT_TEXT_START:
-        case WStype_FRAGMENT_BIN_START:
-        case WStype_FRAGMENT:
-        case WStype_FRAGMENT_FIN:
+        default:
             break;
     }
 }
 
-// ==========================================
-// MONITORING & LOCAL HARDWARE SAFETY ENGINE
-// ==========================================
 void checkSafetyAndLimits() {
-    // 1. REQUIREMENT 7: Hardwired Emergency Stop Push Button
     if (digitalRead(PIN_ESTOP) == ESTOP_TRIGGERED) {
         if (currentMotorState != MOTOR_FAULT) {
             triggerFault("EMERGENCY_STOP_BUTTON_PRESSED");
@@ -389,7 +456,6 @@ void checkSafetyAndLimits() {
         return;
     }
 
-    // 2. REQUIREMENT 7: Motor Thermal Overload Relay Input
     if (digitalRead(PIN_OVERLOAD_FAULT) == OVERLOAD_TRIGGERED) {
         if (currentMotorState != MOTOR_FAULT) {
             triggerFault("MOTOR_THERMAL_OVERLOAD_TRIPPED");
@@ -397,69 +463,56 @@ void checkSafetyAndLimits() {
         return;
     }
 
-    // 3. REQUIREMENT 6: Physical Limit Switch Verification
     bool openLimitHit = (digitalRead(PIN_OPEN_LIMIT) == LIMIT_SWITCH_TRIGGERED);
     bool closeLimitHit = (digitalRead(PIN_CLOSE_LIMIT) == LIMIT_SWITCH_TRIGGERED);
 
-    // Limit Switch Handling during OPENING direction
     if (currentMotorState == MOTOR_OPENING) {
         if (openLimitHit) {
-            safeStopMotor(); // Both relays OFF
+            safeStopMotor();
             encoderCount = ENCODER_MAX_COUNT;
             currentPositionPercent = 100;
             isCalibrated = true;
-            Serial.println("[LIMIT HIT] Fully Open limit switch reached. Both relays OFF. Position = 100%.");
             sendStatusUpdate();
             return;
         }
     }
 
-    // Limit Switch Handling during CLOSING or HOMING direction
     if (currentMotorState == MOTOR_CLOSING || currentMotorState == MOTOR_HOMING) {
         if (closeLimitHit) {
-            safeStopMotor(); // Both relays OFF
+            safeStopMotor();
             encoderCount = ENCODER_MIN_COUNT;
             currentPositionPercent = 0;
             isCalibrated = true;
-            Serial.println("[LIMIT HIT] Fully Closed limit switch reached. Both relays OFF. Position calibrated = 0%.");
             sendStatusUpdate();
             return;
         }
     }
 
-    // 4. REQUIREMENT 5: Encoder Target Position Cutoff
     if (currentMotorState == MOTOR_OPENING) {
         if (encoderCount >= targetEncoderCount - POSITION_TOLERANCE) {
-            safeStopMotor(); // Both relays OFF
-            Serial.printf("[TARGET REACHED] Reached target %d%% (Encoder Count: %d). Both relays OFF.\n",
-                          targetPositionPercent, (int)encoderCount);
+            safeStopMotor();
             sendStatusUpdate();
         }
     } else if (currentMotorState == MOTOR_CLOSING) {
         if (encoderCount <= targetEncoderCount + POSITION_TOLERANCE) {
-            safeStopMotor(); // Both relays OFF
-            Serial.printf("[TARGET REACHED] Reached target %d%% (Encoder Count: %d). Both relays OFF.\n",
-                          targetPositionPercent, (int)encoderCount);
+            safeStopMotor();
             sendStatusUpdate();
         }
     }
 
-    // 5. REQUIREMENT 7: Motor Run Time Limit Protection
     if (currentMotorState == MOTOR_OPENING || currentMotorState == MOTOR_CLOSING || currentMotorState == MOTOR_HOMING) {
         if (millis() - motorStartTime > MAX_MOTOR_RUN_TIME_MS) {
             triggerFault("MOTOR_RUN_TIMEOUT_EXCEEDED");
             return;
         }
 
-        // 6. REQUIREMENT 7: Encoder Stall / Pulse Loss Detection
         if (millis() - lastEncoderPulseTime > ENCODER_STALL_TIMEOUT_MS) {
             triggerFault("ENCODER_STALL_NO_PULSES_DETECTED");
             return;
         }
 
-        // 7. REQUIREMENT 7: Encoder Direction Reverse Mismatch
         int32_t countDelta = encoderCount - lastEncoderCount;
-        if (millis() - motorStartTime > 1000) { // Verify after 1s motor spin-up
+        if (millis() - motorStartTime > 1000) {
             if (currentMotorState == MOTOR_OPENING && countDelta < -15) {
                 triggerFault("ENCODER_DIRECTION_REVERSE_MISMATCH");
                 return;
@@ -477,42 +530,59 @@ void checkSafetyAndLimits() {
 // WI-FI CONNECTION ENGINE
 // ==========================================
 void connectWiFi() {
-    if (WiFi.status() == WL_CONNECTED) return;
+    if (WiFi.status() == WL_CONNECTED || captivePortalActive) return;
+
+    if (strlen(sysConfig.wifi_ssid) == 0) {
+        Serial.println("[Wi-Fi] No SSID configured in EEPROM. Launching Captive Portal...");
+        startCaptivePortal();
+        return;
+    }
 
     if (millis() - lastWiFiCheckTime > WIFI_RECONNECT_MS) {
         lastWiFiCheckTime = millis();
-        Serial.printf("[Wi-Fi] Connecting to SSID: %s...\n", WIFI_SSID);
+        Serial.printf("[Wi-Fi] Attempting connection to saved SSID: %s...\n", sysConfig.wifi_ssid);
         WiFi.mode(WIFI_STA);
-        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+        WiFi.begin(sysConfig.wifi_ssid, sysConfig.wifi_password);
+
+        unsigned long startAttempt = millis();
+        while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < AP_CONNECT_TIMEOUT) {
+            delay(250);
+            Serial.print(".");
+        }
+
+        if (WiFi.status() == WL_CONNECTED) {
+            Serial.println("\n[Wi-Fi CONNECTED]");
+            Serial.printf("  SSID: %s\n", WiFi.SSID().c_str());
+            Serial.printf("  IP Address: %s\n", WiFi.localIP().toString().c_str());
+
+            const char* host = strlen(sysConfig.ws_host) > 0 ? sysConfig.ws_host : DEFAULT_WS_HOST;
+            if (WS_USE_SSL) {
+                webSocket.beginSSL(host, WS_PORT, WS_PATH, RENDER_SSL_FINGERPRINT);
+            } else {
+                webSocket.begin(host, WS_PORT, WS_PATH);
+            }
+            webSocket.onEvent(webSocketEvent);
+            webSocket.setReconnectInterval(wsReconnectInterval);
+        } else {
+            Serial.println("\n[Wi-Fi FAILED] Connection timed out. Launching Captive Portal...");
+            startCaptivePortal();
+        }
     }
 }
 
-// ==========================================
-// ARDUINO SETUP
-// ==========================================
 void setup() {
     Serial.begin(115200);
     delay(500);
-    Serial.println("\n\n==========================================");
-    Serial.println("POULTRY CURTAIN AUTOMATION FIRMWARE BOOTING");
-    Serial.println("Relay Hardware: TWO SINGLE-CHANNEL RELAY MODULES");
-    Serial.println("==========================================");
 
-    // REQUIREMENT 1: Initialize both relay GPIO outputs
+    loadEEPROMConfig();
+
     pinMode(PIN_OPEN_RELAY, OUTPUT);
     pinMode(PIN_CLOSE_RELAY, OUTPUT);
-
-    // REQUIREMENT 1: Force BOTH relay outputs to OFF BEFORE connecting to Wi-Fi
     digitalWrite(PIN_OPEN_RELAY, RELAY_STATE_OFF);
     digitalWrite(PIN_CLOSE_RELAY, RELAY_STATE_OFF);
-    openRelayActive = false;
-    closeRelayActive = false;
-    Serial.println("[BOOT SAFETY] Relay 1 OPEN and Relay 2 CLOSE set to OFF prior to Wi-Fi initialization.");
 
-    // REQUIREMENT 9: Position unvalidated on reset
     isCalibrated = false;
 
-    // Sensor & Input Pin Configuration
     pinMode(PIN_ENCODER_A, INPUT_PULLUP);
     pinMode(PIN_ENCODER_B, INPUT_PULLUP);
     pinMode(PIN_OPEN_LIMIT, INPUT_PULLUP);
@@ -520,38 +590,27 @@ void setup() {
     pinMode(PIN_OVERLOAD_FAULT, INPUT_PULLUP);
     pinMode(PIN_ESTOP, INPUT_PULLUP);
 
-    // Attach Encoder Hardware Interrupts
     attachInterrupt(digitalPinToInterrupt(PIN_ENCODER_A), handleEncoderISR, CHANGE);
     attachInterrupt(digitalPinToInterrupt(PIN_ENCODER_B), handleEncoderISR, CHANGE);
 
-    // Wi-Fi Connection
     WiFi.hostname(DEVICE_ID);
     connectWiFi();
-
-    // WebSocket Configuration with BearSSL TLS
-    if (WS_USE_SSL) {
-        webSocket.beginSSL(WS_HOST, WS_PORT, WS_PATH, RENDER_SSL_FINGERPRINT);
-    } else {
-        webSocket.begin(WS_HOST, WS_PORT, WS_PATH);
-    }
-
-    webSocket.onEvent(webSocketEvent);
-    webSocket.setReconnectInterval(wsReconnectInterval);
-
-    Serial.println("[BOOT COMPLETE] Hardware initialized. System ready in UNCALIBRATED state.");
 }
 
-// ==========================================
-// MAIN ARDUINO LOOP
-// ==========================================
 void loop() {
-    // 1. Service Network Connections
+    if (captivePortalActive) {
+        dnsServer.processNextRequest();
+        server.handleClient();
+        yield();
+        return;
+    }
+
     connectWiFi();
+
     if (WiFi.status() == WL_CONNECTED) {
         webSocket.loop();
     }
 
-    // 2. REQUIREMENT 4: Process Direction Change after >= 500 ms Dead-time Delay
     if (pendingMotorState != MOTOR_STOPPED && currentMotorState == MOTOR_STOPPED) {
         if (millis() - stateChangeTime >= MOTOR_DEAD_TIME_MS) {
             MotorState next = pendingMotorState;
@@ -560,17 +619,13 @@ void loop() {
         }
     }
 
-    // 3. Update Position Calculation
     currentPositionPercent = calculatePositionPercent(encoderCount);
-
-    // 4. REQUIREMENT 6, 7 & 8: Local Hardware Safety Supervision Loop
     checkSafetyAndLimits();
 
-    // 5. Periodic Heartbeat & Status Telemetry
     if (millis() - lastHeartbeatTime > HEARTBEAT_INTERVAL_MS) {
         lastHeartbeatTime = millis();
         sendStatusUpdate();
     }
 
-    yield(); // Prevent ESP8266 Watchdog Reset (WDT)
+    yield();
 }

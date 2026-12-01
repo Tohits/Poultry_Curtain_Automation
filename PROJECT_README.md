@@ -1,7 +1,7 @@
 # Smart Poultry Farm Curtain Automation System
 
 ## System Overview
-An end-to-end IoT system designed to automate manual winch-operated poultry farm side curtains using a **1 HP 230V AC Single-Phase Geared Motor**, **Two Separate Single-Channel Relay Modules**, an **Incremental Rotary Encoder** for position feedback, **Limit Switches**, **Interlocked Reversing Contactors**, and a cloud-controlled **NodeMCU ESP8266** microcontroller connected via secure WebSocket (WSS) to a Node.js backend hosted on Render and a Next.js web application hosted on Vercel.
+An end-to-end IoT system designed to automate manual winch-operated poultry farm side curtains using a **1 HP 230V AC Single-Phase Geared Motor**, **Two Separate Single-Channel Relay Modules**, **Wi-Fi Captive Portal Access Point**, an **Incremental Rotary Encoder** for position feedback, **Limit Switches**, **Interlocked Reversing Contactors**, and a cloud-controlled **NodeMCU ESP8266** microcontroller connected via secure WebSocket (WSS) to a Node.js backend hosted on Render and a Next.js web application hosted on Vercel.
 
 ---
 
@@ -23,9 +23,9 @@ Poultry_Curtain_Automation/
 │
 ├── 03_NodeMCU_ESP8266/          # Microcontroller Firmware (Arduino C++)
 │   ├── Poultry_Controller/     # Main Arduino sketch directory
-│   │   ├── Poultry_Controller.ino # Firmware (Two Single-Channel Relays, Quadrature ISR, Safety)
-│   │   ├── config.h            # Pin definitions (D1 OPEN, D2 CLOSE), Wi-Fi, WSS & calibration
-│   │   └── README.md           # Board setup, libraries & flashing instructions
+│   │   ├── Poultry_Controller.ino # Firmware (Captive Portal, Relays, Quadrature ISR, Safety)
+│   │   ├── config.h            # Pin definitions (D1 OPEN, D2 CLOSE), AP config & calibration
+│   │   └── README.md           # Captive portal instructions, board settings & flashing
 │   └── libraries/              # Required libraries specification & notes
 │
 ├── 04_Hardware_Design/          # Electrical & Mechanical Engineering Specs
@@ -53,6 +53,7 @@ Poultry_Curtain_Automation/
 
 ## Hardware Configuration Summary
 - **Microcontroller**: NodeMCU ESP8266 (ESP-12E/12F)
+- **Wi-Fi Provisioning**: **Built-in Captive Portal AP (`Poultry-Curtain-AP` / `192.168.4.1`)** with EEPROM storage
 - **Relay Modules**: **Two Separate Single-Channel Relay Modules**
   - **Relay 1 (OPEN)**: NodeMCU D1 / GPIO5
   - **Relay 2 (CLOSE)**: NodeMCU D2 / GPIO4
@@ -65,9 +66,9 @@ Poultry_Curtain_Automation/
 
 ## Development Progress
 - [x] Folder Structure Created on Desktop
+- [x] Built-in Wi-Fi Captive Portal (`192.168.4.1`) & EEPROM Storage Implemented
 - [x] Two Single-Channel Relay Modules Pin & Firmware Logic Implemented
-- [x] Boot Relay Output Forced OFF before Wi-Fi Connection
-- [x] Configurable Active-LOW / Active-HIGH Relay Support Included
+- [x] Telemetry Update (ESP Status, Wi-Fi Name, IP Address) Added
 - [x] Interlock & Dead-Time (1000ms) Direction Delay Enforced
 - [x] Hardwired Emergency Stop & Safety Shutdown Logic Added
 - [x] Homing Validation Requirement after Reset Implemented
