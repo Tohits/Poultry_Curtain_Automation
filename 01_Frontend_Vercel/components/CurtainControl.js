@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 
-const DEFAULT_WS_URL = 'wss://YOUR-RENDER-BACKEND.onrender.com/ws';
+const DEFAULT_WS_URL = 'wss://poultry-curtain-automation.onrender.com/ws';
 
 export default function CurtainControl() {
   const [wsUrl, setWsUrl] = useState(DEFAULT_WS_URL);
