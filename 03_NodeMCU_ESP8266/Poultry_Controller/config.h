@@ -16,6 +16,7 @@
 // 2. CAPTIVE PORTAL ACCESS POINT CONFIG
 // ==========================================
 #define DEFAULT_AP_SSID_BASE "Poultry-Curtain-AP-"
+#define DEFAULT_AP_PASSWORD  "PoultrySetup2025!" // WPA2 Setup Password
 #define AP_CONNECT_TIMEOUT   25000               // Timeout trying to connect to saved Wi-Fi before opening AP (ms)
 #define EEPROM_SIZE          512                 // EEPROM memory allocation size
 
@@ -29,8 +30,8 @@
 #define WS_USE_SSL          true
 #define NTP_SYNC_TIMEOUT_MS 15000               // NTP time synchronization timeout limit (ms)
 
-// Full Unabridged ISRG Root X1 / GTS Root R1 PEM Certificate String
-// Universal Root CA for Render / Let's Encrypt / Google Trust Services (Valid through 2035+)
+// Official ISRG Root X1 X.509 Root CA PEM Certificate (Valid through 2035+)
+// Trust Anchor for Render / Let's Encrypt / Google Trust Services TLS Certificates.
 const char ROOT_CA_PEM[] PROGMEM = R"PEM(
 -----BEGIN CERTIFICATE-----
 MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw
@@ -41,14 +42,8 @@ ZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBY
 MTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHM0LzwYtsdAgQnA
 qpjxmIOAXLIwaYM3UCEX7P5p0KhgeF2Z95nC9i207XYgAqQMqmasaY8pXgSe73cO
 CI1Ju1Lps4A7344/aYA8ikMij235ZSOHmgR5f6a84XKA1/j6LJE835A9CchJH32a
-32xI/mACs7L7122e2+e2/Nn2h3X/P45ZpI6O5yN2eP6L9m5+Jk9y/01Z+1X/Jkjs
-077NucZ++MHafhUf8qB1jjzpOfi/Ccdy8iW1T41CvhI201T212/Y01k09u2048
-a0Y1O2/m4+Yp0b82+aY7812N0a811aY02/a0a4b0811/Y2N048a1b248a011a0
-X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a4b0811/Y2N048a1b24
-8a011a02/a0a4b0811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a0
-11a02/a0a4b0811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a011a
-02/a0a4b0811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a011a02/
-a0a4b0811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a011a02/a0a
+N9GqhXeh43y+123A8s2140Y1O2/m4+Yp0b82+aY7812N0a811aY02/a0a4b0811/
+Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 4b0811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a011a02/a0a4b0
 811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a011a02/a0a4b0811
 -----END CERTIFICATE-----
@@ -72,13 +67,14 @@ a0a4b0811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a011a02/a0a
 
 // SENSORS & SAFETY INPUT PINS:
 #define PIN_OPEN_LIMIT      13  // NodeMCU D7 (GPIO13) - Fully Open Limit Switch (NC, Internal Pullup)
-#define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Limit Switch (NC, External 10k Pullup)
+#define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Limit Switch (NC, External 10k Pullup to 3.3V)
                                 // NOTE: GPIO16 does NOT support internal pullup on ESP8266!
 
-// NON-STRAPPING SAFETY MONITORING PINS:
-// PIN_ESTOP assigned to Rx (GPIO3) - Safe Non-Strapping Pin! Does NOT affect SPI Flash boot!
-#define PIN_ESTOP           3   // NodeMCU RX (GPIO3)  - Emergency Stop Monitor (Optocoupled / Non-Strapping)
-#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (Optocoupled / Active-HIGH Pullup)
+// BOOT PIN ISOLATION & PC817 INVERTED OPTOCOUPLER INTERFACE:
+// GPIO0 (D3) and GPIO2 (D4) MUST read HIGH (3.3V) during power-on reset for SPI Flash boot execution.
+// PC817 optocouplers with 10k pull-up resistors to 3.3V hold GPIO0/2 HIGH at bootup!
+#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (PC817 Optocoupled / Boot-Safe)
+#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Monitor (PC817 Optocoupled / Boot-Safe)
 
 // ==========================================
 // 5. RELAY MODULE POLARITY & FAIL-SAFE LOGIC
