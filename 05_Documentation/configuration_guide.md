@@ -1,26 +1,34 @@
 # System Configuration & Calibration Manual
 
-## 1. Parameter Configuration Reference (`config.h`)
+## 1. Hardware Configuration Reference (`config.h`)
 
 | Parameter | Default Value | Description |
 | :--- | :--- | :--- |
-| `PIN_OPEN_RELAY` | `5` (NodeMCU D1) | Control pin for Single-Channel Relay 1 (OPEN) |
-| `PIN_CLOSE_RELAY` | `4` (NodeMCU D2) | Control pin for Single-Channel Relay 2 (CLOSE) |
+| `RELAY_OPEN_PIN` | `5` (NodeMCU D1) | Control pin for Single-Channel Relay 1 (OPEN) |
+| `RELAY_CLOSE_PIN` | `4` (NodeMCU D2) | Control pin for Single-Channel Relay 2 (CLOSE) |
+| `ENCODER_A_PIN` | `14` (NodeMCU D5) | Quadrature Interrupt Channel A (INPUT_PULLUP) |
+| `ENCODER_B_PIN` | `12` (NodeMCU D6) | Quadrature Interrupt Channel B (INPUT_PULLUP) |
+| `PIN_OPEN_LIMIT` | `13` (NodeMCU D7) | Open Limit Switch Input (Internal Pullup) |
+| `PIN_CLOSE_LIMIT` | `16` (NodeMCU D0) | Closed Limit Switch Input (**External 10k Pullup Required**) |
 | `RELAY_ACTIVE_LOW` | `true` | Set `true` for Active-LOW relay modules, `false` for Active-HIGH |
-| `WIFI_SSID` | `"YOUR_SSID"` | Farm Wi-Fi network SSID |
-| `WIFI_PASSWORD` | `"YOUR_PASS"` | Farm Wi-Fi network password |
-| `WS_HOST` | `"backend.onrender.com"` | WSS domain of Render backend gateway |
-| `WS_PORT` | `443` | TLS port for WSS connections |
 | `ENCODER_MIN_COUNT` | `0` | Encoder count corresponding to 0% (Closed) |
 | `ENCODER_MAX_COUNT` | `2000` | Encoder count corresponding to 100% (Open) |
-| `POSITION_TOLERANCE` | `10` | Deadband hysteresis tolerance window (in pulses) |
-| `MOTOR_DEAD_TIME_MS` | `1000` | Direction change interlock pause (minimum 500 ms) |
-| `MAX_MOTOR_RUN_TIME_MS` | `120000` | Continuous motor operation timeout limit (120s) |
-| `ENCODER_STALL_TIMEOUT_MS` | `3000` | Max duration without encoder pulses while relay active (3s) |
+| `POSITION_TOLERANCE` | `10` | Deadband pulse window (~0.5% travel margin) |
+| `MOTOR_OVERSHOOT_COMPENSATION` | `3` | Pulses de-energized early to compensate for mechanical coasting |
+| `ENCODER_DEBOUNCE_US` | `50` | Microsecond glitch suppression filter for noise immunity |
 
 ---
 
-## 2. Relay Module Polarity Calibration
-- Test relay module trigger logic before connecting contactors.
-- On boot, both Single-Channel Relay LEDs must remain **OFF**.
-- If relay LEDs illuminate on boot, invert `RELAY_ACTIVE_LOW` in `config.h` (change `true` to `false` or vice versa).
+## 2. GPIO16 (D0) Hardware Setup Notice
+- On ESP8266, **GPIO16 does NOT support internal `INPUT_PULLUP` or interrupts**.
+- Connect an **external 10kΩ Pull-Up Resistor** between NodeMCU D0 (GPIO16) and 3.3V VCC.
+- The Closed Limit Switch connects between D0 (GPIO16) and GND.
+- The firmware continuously polls GPIO16 in the main safety loop (`checkSafetyAndLimits()`).
+
+---
+
+## 3. Mandatory Homing & Position Validation
+- After power reset or reboot, `isCalibrated` is set to `false`.
+- Target position commands (`SET_POSITION`) are rejected until `START_HOMING` is executed.
+- Homing drives the motor in CLOSING direction until the bottom limit switch on GPIO16 triggers.
+- Once triggered, `encoderCount` resets to `0`, `isCalibrated` becomes `true`, and normal position control resumes.

@@ -45,14 +45,16 @@ const uint8_t RENDER_SSL_FINGERPRINT[20] = {
 #define RELAY_CLOSE_PIN     4   // NodeMCU D2 (GPIO4) - Control for Contactor KM2 (CLOSE)
 
 // QUADRATURE ROTARY ENCODER INTERRUPT PINS:
-#define ENCODER_A_PIN       14  // NodeMCU D5 (GPIO14) - Encoder Channel A Interrupt
-#define ENCODER_B_PIN       12  // NodeMCU D6 (GPIO12) - Encoder Channel B Interrupt
+#define ENCODER_A_PIN       14  // NodeMCU D5 (GPIO14) - Encoder Channel A Interrupt (INPUT_PULLUP)
+#define ENCODER_B_PIN       12  // NodeMCU D6 (GPIO12) - Encoder Channel B Interrupt (INPUT_PULLUP)
 
 // SENSORS & SAFETY INPUT PINS:
-#define PIN_OPEN_LIMIT      13  // NodeMCU D7 (GPIO13) - Fully Open Physical Limit Switch (NC)
+#define PIN_OPEN_LIMIT      13  // NodeMCU D7 (GPIO13) - Fully Open Physical Limit Switch (NC, Internal Pullup)
 #define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Physical Limit Switch (NC)
-#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Trip Signal
-#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Push Button (NC)
+                                // NOTE: GPIO16 does NOT support internal INPUT_PULLUP or interrupts on ESP8266!
+                                // Requires an EXTERNAL 10k ohm Pull-Up resistor to 3.3V. Polled in main loop.
+#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Trip Signal (Internal Pullup)
+#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Push Button (NC, Internal Pullup)
 
 // ==========================================
 // 5. RELAY MODULE POLARITY & OPERATION
@@ -69,11 +71,17 @@ const uint8_t RENDER_SSL_FINGERPRINT[20] = {
 // ==========================================
 // 6. ENCODER SIGNAL CONDITIONING & CALIBRATION
 // ==========================================
-#define ENCODER_PPR         100     // Pulses Per Revolution
+// Quadrature Decoding Mode: x4 (State transitions on both Channels A & B RISING/FALLING edges)
+#define ENCODER_PPR         100     // Pulses Per Revolution (Physical disc slots)
 #define ENCODER_MIN_COUNT   0       // Fully Closed (0%)
-#define ENCODER_MAX_COUNT   2000    // Fully Open (100%) - Winch output drum shaft count
-#define POSITION_TOLERANCE  10      // Deadband pulse window for relay cutoff
-#define ENCODER_DEBOUNCE_US 5       // Glitch suppression window for noisy optical/mechanical encoders (us)
+#define ENCODER_MAX_COUNT   2000    // Fully Open (100%) - Based on 6.37 revolutions of winch drum shaft
+#define POSITION_TOLERANCE  10      // Deadband stopping window (10 counts = ~0.5% travel margin)
+#define MOTOR_OVERSHOOT_COMPENSATION 3 // Coasting pulse lead offset (de-energizes relay 3 pulses early)
+
+// Configurable Noise Filter:
+// Max expected frequency @ 30 RPM winch speed = ~200 quad edges/sec (5000 us edge spacing).
+// 50 us debounce suppresses high-frequency motor starter spikes without missing pulses.
+#define ENCODER_DEBOUNCE_US 50
 
 // ==========================================
 // 7. MOTOR TIMINGS & SAFETY PARAMETERS

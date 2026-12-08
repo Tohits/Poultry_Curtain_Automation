@@ -5,10 +5,11 @@
  * Hardware Driver: TWO SEPARATE SINGLE-CHANNEL RELAY MODULES
  *                  - RELAY_OPEN_PIN:  NodeMCU D1 / GPIO5
  *                  - RELAY_CLOSE_PIN: NodeMCU D2 / GPIO4
- * Rotary Encoder:  - ENCODER_A_PIN:   NodeMCU D5 / GPIO14 (Hardware Interrupt)
- *                  - ENCODER_B_PIN:   NodeMCU D6 / GPIO12 (Hardware Interrupt)
- * Features: Quadrature Clockwise/Counter-Clockwise Decoding, Wi-Fi Captive Portal,
- *           EEPROM Credential Storage, Interlocked Relay Control & Hardware Safety
+ * Rotary Encoder:  - ENCODER_A_PIN:   NodeMCU D5 / GPIO14 (Hardware Interrupt, x4 Quadrature)
+ *                  - ENCODER_B_PIN:   NodeMCU D6 / GPIO12 (Hardware Interrupt, x4 Quadrature)
+ * Limits & Safety: - PIN_OPEN_LIMIT:  NodeMCU D7 / GPIO13 (NC, Internal Pullup)
+ *                  - PIN_CLOSE_LIMIT: NodeMCU D0 / GPIO16 (NC, Polled in loop, External 10k Pullup)
+ * Features: Wi-Fi Captive Portal, EEPROM Storage, Overshoot Compensation, Strict Interlocking
  * ======================================================================================
  */
 
@@ -202,12 +203,12 @@ void startCaptivePortal() {
 // ==========================================
 // HARDWARE INTERRUPT & ENCODER DECODING
 // ==========================================
-// Interrupt-based Quadrature Decoding on ENCODER_A_PIN (D5/GPIO14) and ENCODER_B_PIN (D6/GPIO12)
+// x4 Quadrature Decoding on ENCODER_A_PIN (D5/GPIO14) and ENCODER_B_PIN (D6/GPIO12)
 void ICACHE_RAM_ATTR handleEncoderISR() {
     static uint8_t lastState = 0;
     static uint32_t lastInterruptTime = 0;
 
-    // Signal Conditioning: Software noise & glitch filtering for optical/mechanical encoders
+    // Configurable noise & glitch filtering for industrial motor environment
     uint32_t now = micros();
     if (now - lastInterruptTime < ENCODER_DEBOUNCE_US) return;
     lastInterruptTime = now;
@@ -217,19 +218,19 @@ void ICACHE_RAM_ATTR handleEncoderISR() {
     uint8_t currentState = (pinA << 1) | pinB;
 
     if (currentState != lastState) {
-        // Quadrature state transition table:
+        // x4 Quadrature transition lookup
         // Clockwise / Opening: 00 -> 01 -> 11 -> 10
         // Counter-Clockwise / Closing: 00 -> 10 -> 11 -> 01
         if ((lastState == 0b00 && currentState == 0b01) ||
             (lastState == 0b01 && currentState == 0b11) ||
             (lastState == 0b11 && currentState == 0b10) ||
             (lastState == 0b10 && currentState == 0b00)) {
-            encoderCount++; // Clockwise / Opening
+            encoderCount++; // CW / Opening
         } else if ((lastState == 0b00 && currentState == 0b10) ||
                    (lastState == 0b10 && currentState == 0b11) ||
                    (lastState == 0b11 && currentState == 0b01) ||
                    (lastState == 0b01 && currentState == 0b00)) {
-            encoderCount--; // Counter-Clockwise / Closing
+            encoderCount--; // CCW / Closing
         }
         lastState = currentState;
         lastEncoderPulseTime = millis();
@@ -239,9 +240,7 @@ void ICACHE_RAM_ATTR handleEncoderISR() {
 // ==========================================
 // RELAY CONTROL & SOFTWARE INTERLOCKS
 // ==========================================
-// REQUIREMENT 7 & 8: Prevent simultaneous activation & maintain safe OFF states
 void setRelayOutputs(bool openOn, bool closeOn) {
-    // CRITICAL REQUIREMENT 7: Prevent simultaneous activation of both relays
     if (openOn && closeOn) {
         digitalWrite(RELAY_OPEN_PIN, RELAY_STATE_OFF);
         digitalWrite(RELAY_CLOSE_PIN, RELAY_STATE_OFF);
@@ -258,7 +257,6 @@ void setRelayOutputs(bool openOn, bool closeOn) {
     digitalWrite(RELAY_CLOSE_PIN, closeOn ? RELAY_STATE_ON : RELAY_STATE_OFF);
 }
 
-// REQUIREMENT 6 & 8: Deactivate both relays immediately
 void safeStopMotor() {
     setRelayOutputs(false, false);
     if (currentMotorState != MOTOR_FAULT) {
@@ -286,14 +284,12 @@ void clearFault() {
 // ==========================================
 // POSITION CALCULATION & CONVERSION
 // ==========================================
-// REQUIREMENT 4: Track current winch position
 int calculatePositionPercent(int32_t count) {
     if (count <= ENCODER_MIN_COUNT) return 0;
     if (count >= ENCODER_MAX_COUNT) return 100;
     return (int)(((float)(count - ENCODER_MIN_COUNT) / (float)(ENCODER_MAX_COUNT - ENCODER_MIN_COUNT)) * 100.0);
 }
 
-// REQUIREMENT 5: Calculate target position based on 0-100% slider
 int32_t calculateTargetCount(int percent) {
     percent = constrain(percent, 0, 100);
     return ENCODER_MIN_COUNT + (int32_t)(((float)percent / 100.0) * (float)(ENCODER_MAX_COUNT - ENCODER_MIN_COUNT));
@@ -304,7 +300,10 @@ int32_t calculateTargetCount(int percent) {
 // ==========================================
 void requestMotorMovement(MotorState desiredState) {
     if (isFaulted) return;
-    if (!isCalibrated && desiredState != MOTOR_HOMING) return;
+    if (!isCalibrated && desiredState != MOTOR_HOMING) {
+        Serial.println("[REJECTED] Position unvalidated after reset. Run START_HOMING first.");
+        return;
+    }
     if (desiredState == currentMotorState) return;
 
     if (desiredState == MOTOR_STOPPED) {
@@ -313,7 +312,6 @@ void requestMotorMovement(MotorState desiredState) {
         return;
     }
 
-    // Direction Reversal Protection with Dead-Time
     if ((currentMotorState == MOTOR_OPENING && desiredState == MOTOR_CLOSING) ||
         (currentMotorState == MOTOR_CLOSING && desiredState == MOTOR_OPENING)) {
         safeStopMotor();
@@ -404,7 +402,7 @@ void handleWebSocketMessage(uint8_t * payload, size_t length) {
         if (authSuccess) {
             isAuthenticated = true;
             wsReconnectInterval = WS_MIN_RECONNECT_INTERVAL_MS;
-            Serial.println("[AUTH SUCCESS] Device authenticated.");
+            Serial.println("[AUTH SUCCESS] Device authenticated with gateway.");
             sendStatusUpdate();
         } else {
             isAuthenticated = false;
@@ -412,7 +410,7 @@ void handleWebSocketMessage(uint8_t * payload, size_t length) {
     }
     else if (strcmp(type, "SET_POSITION") == 0) {
         if (!isCalibrated) {
-            sendCommandResult(commandId, false, "Position unvalidated after reset. Run Homing procedure first.");
+            sendCommandResult(commandId, false, "Position unvalidated after reset. Run START_HOMING first.");
             return;
         }
 
@@ -421,7 +419,6 @@ void handleWebSocketMessage(uint8_t * payload, size_t length) {
         int target = doc["target"];
         if (target < 0 || target > 100) return;
 
-        // REQUIREMENT 5: Calculate target position from 0-100% slider
         targetPositionPercent = target;
         targetEncoderCount = calculateTargetCount(target);
 
@@ -482,7 +479,7 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
 }
 
 // ==========================================
-// MONITORING & LOCAL HARDWARE SAFETY ENGINE
+// MONITORING & LOCAL SAFETY POLLING ENGINE
 // ==========================================
 void checkSafetyAndLimits() {
     if (digitalRead(PIN_ESTOP) == ESTOP_TRIGGERED) {
@@ -499,7 +496,9 @@ void checkSafetyAndLimits() {
         return;
     }
 
+    // Polled Physical Limit Switches
     bool openLimitHit = (digitalRead(PIN_OPEN_LIMIT) == LIMIT_SWITCH_TRIGGERED);
+    // GPIO16 (D0) Polled Input (requires external 10k pullup to 3.3V)
     bool closeLimitHit = (digitalRead(PIN_CLOSE_LIMIT) == LIMIT_SWITCH_TRIGGERED);
 
     if (currentMotorState == MOTOR_OPENING) {
@@ -508,6 +507,7 @@ void checkSafetyAndLimits() {
             encoderCount = ENCODER_MAX_COUNT;
             currentPositionPercent = 100;
             isCalibrated = true;
+            Serial.println("[LIMIT HIT] Fully Open limit switch reached. Both relays OFF.");
             sendStatusUpdate();
             return;
         }
@@ -519,22 +519,23 @@ void checkSafetyAndLimits() {
             encoderCount = ENCODER_MIN_COUNT;
             currentPositionPercent = 0;
             isCalibrated = true;
+            Serial.println("[LIMIT HIT] Fully Closed limit switch (GPIO16) reached. Position calibrated = 0%.");
             sendStatusUpdate();
             return;
         }
     }
 
-    // REQUIREMENT 6: Stop both relays when target encoder count is reached
+    // Stopping with Coasting / Mechanical Overshoot Compensation
     if (currentMotorState == MOTOR_OPENING) {
-        if (encoderCount >= targetEncoderCount - POSITION_TOLERANCE) {
-            safeStopMotor(); // Both relays OFF
+        if (encoderCount >= targetEncoderCount - POSITION_TOLERANCE - MOTOR_OVERSHOOT_COMPENSATION) {
+            safeStopMotor();
             Serial.printf("[TARGET REACHED] Position = %d%% (Encoder: %d)\n", targetPositionPercent, (int)encoderCount);
             sendStatusUpdate();
         }
     } else if (currentMotorState == MOTOR_CLOSING) {
-        if (encoderCount <= targetEncoderCount + POSITION_TOLERANCE) {
-            safeStopMotor(); // Both relays OFF
-            Serial.printf("[TARGET REACHED] Position = %d%% (Encoder: %d)\n", targetPositionPercent, (int)encoderCount);
+        if (encoderCount <= targetEncoderCount + POSITION_TOLERANCE + MOTOR_OVERSHOOT_COMPENSATION) {
+            safeStopMotor();
+            Serial.printf("[TARGET REACHED] Position = %d%%\n", targetPositionPercent);
             sendStatusUpdate();
         }
     }
@@ -615,7 +616,7 @@ void setup() {
 
     loadEEPROMConfig();
 
-    // REQUIREMENT 8: Safe relay OFF states during boot and reset
+    // Force Relays OFF during boot
     pinMode(RELAY_OPEN_PIN, OUTPUT);
     pinMode(RELAY_CLOSE_PIN, OUTPUT);
     digitalWrite(RELAY_OPEN_PIN, RELAY_STATE_OFF);
@@ -625,15 +626,15 @@ void setup() {
 
     isCalibrated = false;
 
-    // REQUIREMENT 1 & 9: Interrupt-based quadrature pins with internal pullups for signal conditioning
+    // Pin Modes
     pinMode(ENCODER_A_PIN, INPUT_PULLUP);
     pinMode(ENCODER_B_PIN, INPUT_PULLUP);
     pinMode(PIN_OPEN_LIMIT, INPUT_PULLUP);
-    pinMode(PIN_CLOSE_LIMIT, INPUT_PULLUP);
+    // GPIO16 (D0) does NOT support INPUT_PULLUP on ESP8266. Configured as INPUT with external 10k pullup resistor.
+    pinMode(PIN_CLOSE_LIMIT, INPUT);
     pinMode(PIN_OVERLOAD_FAULT, INPUT_PULLUP);
     pinMode(PIN_ESTOP, INPUT_PULLUP);
 
-    // REQUIREMENT 1: Attach hardware interrupts on D5 (GPIO14) and D6 (GPIO12)
     attachInterrupt(digitalPinToInterrupt(ENCODER_A_PIN), handleEncoderISR, CHANGE);
     attachInterrupt(digitalPinToInterrupt(ENCODER_B_PIN), handleEncoderISR, CHANGE);
 

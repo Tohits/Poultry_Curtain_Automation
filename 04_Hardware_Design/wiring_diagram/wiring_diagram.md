@@ -1,4 +1,4 @@
-# Hardware Interface & Wiring Diagram - Final Pin Assignments
+# Hardware Interface & Wiring Diagram - Final Specifications
 
 ## Final Pin Configuration Reference
 
@@ -6,12 +6,16 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`RELAY_OPEN_PIN`** | **D1** | **GPIO5** | Output | 3.3V Logic (Active LOW/HIGH) | Single-Channel Relay 1 (Contactor KM1) |
 | **`RELAY_CLOSE_PIN`**| **D2** | **GPIO4** | Output | 3.3V Logic (Active LOW/HIGH) | Single-Channel Relay 2 (Contactor KM2) |
-| **`ENCODER_A_PIN`** | **D5** | **GPIO14** | Input | Hardware Interrupt (Pull-Up) | Quadrature Encoder Channel A |
-| **`ENCODER_B_PIN`** | **D6** | **GPIO12** | Input | Hardware Interrupt (Pull-Up) | Quadrature Encoder Channel B |
-| `PIN_OPEN_LIMIT` | D7 | GPIO13 | Input | 3.3V Pull-Up | Fully Open Physical Limit Switch (NC) |
-| `PIN_CLOSE_LIMIT` | D0 | GPIO16 | Input | 3.3V Pull-Up | Fully Closed Physical Limit Switch (NC) |
-| `PIN_OVERLOAD_FAULT`| D4 | GPIO2 | Input | 3.3V Pull-Up | Motor Thermal Overload Trip Signal |
-| `PIN_ESTOP` | D3 | GPIO0 | Input | 3.3V Pull-Up | Hardwired Emergency Stop Push Button |
+| **`ENCODER_A_PIN`** | **D5** | **GPIO14** | Input | Hardware Interrupt (x4 Quad) | Quadrature Encoder Channel A |
+| **`ENCODER_B_PIN`** | **D6** | **GPIO12** | Input | Hardware Interrupt (x4 Quad) | Quadrature Encoder Channel B |
+| `PIN_OPEN_LIMIT` | D7 | GPIO13 | Input | 3.3V Internal Pullup | Fully Open Physical Limit Switch (NC) |
+| **`PIN_CLOSE_LIMIT`**| **D0** | **GPIO16** | **Input (Polled)**| **3.3V External 10k Pullup** | **Fully Closed Limit Switch (NC, Polled)** |
+| `PIN_OVERLOAD_FAULT`| D4 | GPIO2 | Input | 3.3V Internal Pullup | Motor Thermal Overload Trip Signal |
+| `PIN_ESTOP` | D3 | GPIO0 | Input | 3.3V Internal Pullup | Hardwired Emergency Stop Push Button |
+
+> **IMPORTANT GPIO16 (D0) HARDWARE NOTE:**  
+> On the ESP8266 architecture, **GPIO16 (D0) does NOT support internal `INPUT_PULLUP` resistors or hardware interrupts**.  
+> The active-LOW bottom limit switch connected to GPIO16 MUST be fitted with an **external 10kΩ Pull-Up resistor connected between GPIO16 and 3.3V VCC**. When the limit switch closes to GND, GPIO16 is pulled LOW and detected by continuous polling in the main loop (`checkSafetyAndLimits()`).
 
 ---
 
@@ -54,11 +58,14 @@
  │                             │      │  GND ──► Common Ground        │   │                 │
  │                             │      └───────────────────────────────┘   └─────────────────┘
  │                             │
- │  D5 (GPIO14) ◄──────────────┼────── Encoder Channel A Signal (3.3V Conditioned)
- │  D6 (GPIO12) ◄──────────────┼────── Encoder Channel B Signal (3.3V Conditioned)
+ │  D5 (GPIO14) ◄──────────────┼────── Encoder Channel A Signal (3.3V Level Shifted)
+ │  D6 (GPIO12) ◄──────────────┼────── Encoder Channel B Signal (3.3V Level Shifted)
  │                             │
  │  D7 (GPIO13) ◄──────────────┼────── Fully Open Limit Switch (NC)
- │  D0 (GPIO16) ◄──────────────┼────── Fully Closed Limit Switch (NC)
+ │                             │
+ │  D0 (GPIO16) ◄──────────────┼──┬─── Fully Closed Limit Switch (NC to GND)
+ │                             │  │
+ │                             │ [10k Resistor] ──► 3.3V DC (External Pullup for GPIO16)
  │                             │
  │  D4 (GPIO2)  ◄──────────────┼────── Thermal Overload Trip Signal (Aux Contact 95-96)
  │  D3 (GPIO0)  ◄──────────────┼────── Emergency Stop Push Button (NC Contact)
@@ -67,19 +74,16 @@
 
 ---
 
-## ⚡ Rotary Encoder Signal Conditioning
+## Rotary Encoder Voltage & Signal Conditioning Guide
 
-The NodeMCU ESP8266 GPIO pins operate on **3.3V logic max (3.6V limit)**. Standard industrial rotary encoders operate on 5V to 24V DC.
-
-### Option A: 5V NPN Open-Collector Encoder (Recommended)
-- Connect Encoder VCC to +5V DC.
-- Connect Encoder GND to Common Power Ground.
-- Connect Channel A to `ENCODER_A_PIN` (D5 / GPIO14).
-- Connect Channel B to `ENCODER_B_PIN` (D6 / GPIO12).
-- Enable internal pull-ups (`INPUT_PULLUP` in firmware) or add **4.7kΩ external pull-up resistors** between each channel pin and 3.3V VCC.
-
-### Option B: 5V Push-Pull / Line-Driver Encoder
-- Use a **Logic Level Shifter** (e.g. 74AHCT125 or bi-directional BSS138 level shifter) or a simple **Voltage Divider** (1kΩ / 2kΩ resistors) on Channel A and Channel B to scale 5V pulses down to 3.3V peak.
-
-### Software Glitch Suppression
-- Firmware ISR includes a `micros()` software debounce window (`ENCODER_DEBOUNCE_US = 5us`) to filter contact bounce and high-frequency electrical spikes caused by motor starter contactors.
+1. **Voltage Warning**: Never connect 5V or 24V encoder signals directly to NodeMCU GPIO pins!
+2. **NPN Open-Collector Encoders (5V)**:
+   - Connect Encoder VCC to +5V, GND to GND.
+   - Channel A to D5 (GPIO14), Channel B to D6 (GPIO12).
+   - Use internal `INPUT_PULLUP` on GPIO14/GPIO12 to pull open-collector transistors up to 3.3V safely.
+3. **5V Push-Pull / Line Driver Encoders**:
+   - Use a **Logic Level Shifter** (e.g. 74AHCT125) or **1kΩ / 2kΩ Voltage Dividers** on Channel A & B outputs to scale 5V pulses down to 3.3V peak.
+4. **Quadrature Decoding Math**:
+   - Firmware uses **x4 Quadrature Edge Evaluation** (decodes transitions on both Channel A & B RISING and FALLING edges).
+   - A 100 PPR physical encoder disc generates **400 quadrature counts per shaft revolution**.
+   - Winch shaft travel of 6.37 revolutions = **2000 total encoder counts** from fully closed (0) to fully open (2000).
