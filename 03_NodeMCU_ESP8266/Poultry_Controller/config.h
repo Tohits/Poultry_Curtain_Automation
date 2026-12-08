@@ -18,15 +18,19 @@
 #define EEPROM_SIZE         512                 // EEPROM memory allocation size
 
 // ==========================================
-// 3. WEBSOCKET DEFAULT SERVER CONFIG (WSS)
+// 3. WI-FI & WEBSOCKET DEFAULT SERVER CONFIG (WSS)
 // ==========================================
+#define WIFI_RECONNECT_MS   10000               // Wi-Fi reconnection retry interval (ms)
 #define DEFAULT_WS_HOST     "YOUR-RENDER-BACKEND.onrender.com"
 #define WS_PORT             443
 #define WS_PATH             "/ws"
 #define WS_USE_SSL          true
 
-// SHA-1 Fingerprint of Render SSL Certificate
-#define RENDER_SSL_FINGERPRINT "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+// SHA-1 Fingerprint of Render SSL Certificate (20 bytes array)
+const uint8_t RENDER_SSL_FINGERPRINT[20] = {
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+};
 
 // WebSocket Backoff & Telemetry Timers
 #define WS_MIN_RECONNECT_INTERVAL_MS  2000
