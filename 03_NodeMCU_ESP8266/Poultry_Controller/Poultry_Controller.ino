@@ -9,11 +9,10 @@
  *                  - ENCODER_B_PIN:   NodeMCU D6 / GPIO12 (Hardware Interrupt, x4 Quadrature)
  * Safety & Limits: - PIN_OPEN_LIMIT:  NodeMCU D7 / GPIO13 (NC, Fail-Safe Wire Disconnect = HIGH)
  *                  - PIN_CLOSE_LIMIT: NodeMCU D0 / GPIO16 (NC, Polled, External 10k Pullup)
- *                  - PIN_OVERLOAD:    NodeMCU D4 / GPIO2  (Inverted Optocoupler / Boot-Safe)
- *                  - PIN_ESTOP:       NodeMCU D3 / GPIO0  (Inverted Optocoupler / Boot-Safe)
- * Features: BearSSL X.509 Root CA Trust Anchor WSS (beginSslWithCA), NTP Time Sync,
- *           Random AP Password Generation, Fail-Safe Wire Disconnect Protection,
- *           Wi-Fi Captive Portal (http://192.168.4.1), x4 Quadrature Encoder, Relay Interlocks
+ *                  - PIN_ESTOP:       NodeMCU RX / GPIO3  (Optocoupled Non-Strapping Monitor)
+ *                  - PIN_OVERLOAD:    NodeMCU D4 / GPIO2  (Optocoupled Monitor / Boot-Safe)
+ * Features: Fail-Closed NTP Time Sync, BearSSL X.509 Root CA Trust Anchor WSS (beginSslWithCA),
+ *           EEPROM Storage, Wi-Fi Captive Portal, x4 Quadrature Encoder, Relay Interlocks
  * ======================================================================================
  */
 
@@ -88,9 +87,9 @@ bool openRelayActive = false;
 bool closeRelayActive = false;
 
 // ==========================================
-// RANDOM PASSWORD GENERATOR
+// RANDOM SETUP PASSWORD GENERATOR
 // ==========================================
-void generateRandomPassword(char* buffer, size_t length) {
+void generateSetupPassword(char* buffer, size_t length) {
     const char chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$";
     size_t charCount = sizeof(chars) - 1;
     randomSeed(micros() ^ analogRead(A0));
@@ -109,13 +108,13 @@ void loadEEPROMConfig() {
     EEPROM.get(0, sysConfig);
 
     if (sysConfig.magic != 0x42) {
-        Serial.println("[EEPROM] Initializing new device security parameters...");
+        Serial.println("[EEPROM] Initializing new device configuration parameters...");
 
         uint32_t chipId = ESP.getChipId();
         snprintf(sysConfig.ap_ssid, sizeof(sysConfig.ap_ssid), "Poultry-AP-%06X", chipId);
 
-        // Generate cryptographically random 16-character AP password
-        generateRandomPassword(sysConfig.ap_password, 17);
+        // Generate random 16-character WPA2 AP password on first setup
+        generateSetupPassword(sysConfig.ap_password, 17);
 
         strncpy(sysConfig.wifi_ssid, "", sizeof(sysConfig.wifi_ssid));
         strncpy(sysConfig.wifi_password, "", sizeof(sysConfig.wifi_password));
@@ -127,7 +126,7 @@ void loadEEPROMConfig() {
         EEPROM.commit();
 
         Serial.printf("  AP SSID: %s\n", sysConfig.ap_ssid);
-        Serial.println("  Random AP Password generated and saved to EEPROM. Enter 'apinfo' on Serial to inspect.");
+        Serial.println("  Random AP Setup Password generated and saved to internal EEPROM.");
     } else {
         Serial.println("[EEPROM] Loaded valid settings from flash memory.");
         Serial.printf("  SSID: %s\n", sysConfig.wifi_ssid);
@@ -573,7 +572,7 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
 // ==========================================
 void checkSafetyAndLimits() {
     // FAIL-SAFE INVERTED OPTOCOUPLER / NC SWITCH MONITORING:
-    // With inverted optocoupler circuit:
+    // E-Stop & Overload (Optocoupled Active-HIGH Output):
     // Normal Un-Triggered State = HIGH (3.3V)
     // E-Stop Pressed / Overload Tripped / WIRE BROKEN = LOW (0V)!
     if (digitalRead(PIN_ESTOP) == ESTOP_TRIGGERED) {
@@ -684,14 +683,15 @@ void connectWiFi() {
             Serial.printf("  SSID: %s\n", WiFi.SSID().c_str());
             Serial.printf("  IP Address: %s\n", WiFi.localIP().toString().c_str());
 
-            // Synchronize NTP Time for strict X.509 BearSSL certificate verification
+            // FAIL-CLOSED TLS SECURITY: NTP Time Synchronization
             if (!syncNTPTime()) {
-                Serial.println("[TLS WARN] Proceeding with Root CA Trust Anchor handshake...");
+                Serial.println("[TLS FATAL ERROR] NTP time synchronization failed! Aborting WSS connection for security.");
+                return; // FAIL CLOSED: Do NOT open WSS without synchronized system clock!
             }
 
             const char* host = strlen(sysConfig.ws_host) > 0 ? sysConfig.ws_host : DEFAULT_WS_HOST;
 
-            // Strict BearSSL X.509 Root CA TLS WSS Connection (Using beginSslWithCA)
+            // Strict BearSSL X.509 Root CA TLS WSS Connection (Using beginSslWithCA & ISRG Root X1)
             if (WS_USE_SSL) {
                 webSocket.beginSslWithCA(host, WS_PORT, WS_PATH, &rootCA);
             } else {
@@ -732,7 +732,7 @@ void setup() {
     pinMode(PIN_OPEN_LIMIT, INPUT_PULLUP);
     pinMode(PIN_CLOSE_LIMIT, INPUT); // Requires external 10k pullup to 3.3V
     pinMode(PIN_OVERLOAD_FAULT, INPUT_PULLUP);
-    pinMode(PIN_ESTOP, INPUT_PULLUP);
+    pinMode(PIN_ESTOP, INPUT_PULLUP); // Rx (GPIO3) Safe Non-Strapping Pin
 
     attachInterrupt(digitalPinToInterrupt(ENCODER_A_PIN), handleEncoderISR, CHANGE);
     attachInterrupt(digitalPinToInterrupt(ENCODER_B_PIN), handleEncoderISR, CHANGE);

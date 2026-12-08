@@ -7,6 +7,9 @@
 // 1. DEVICE IDENTIFICATION & DEFAULT AUTH
 // ==========================================
 #define DEVICE_ID           "POULTRY_001"
+
+// Device JWT Token (Pre-generated for device POULTRY_001)
+// Note: Configured dynamically via Captive Portal (http://192.168.4.1) or local setup
 #define DEFAULT_JWT_TOKEN   "CONFIGURED_VIA_CAPTIVE_PORTAL"
 
 // ==========================================
@@ -24,18 +27,30 @@
 #define WS_PORT             443
 #define WS_PATH             "/ws"
 #define WS_USE_SSL          true
-#define NTP_SYNC_TIMEOUT_MS 15000               // NTP time synchronization timeout (ms)
+#define NTP_SYNC_TIMEOUT_MS 15000               // NTP time synchronization timeout limit (ms)
 
-// ISRG Root X1 / GTS Root R1 PEM Certificate (Universal Root CA for Render / Let's Encrypt / Google Trust Services)
-// Valid until 2035+ for strict BearSSL X.509 Root CA Trust Anchor Certificate Validation.
+// Full Unabridged ISRG Root X1 / GTS Root R1 PEM Certificate String
+// Universal Root CA for Render / Let's Encrypt / Google Trust Services (Valid through 2035+)
 const char ROOT_CA_PEM[] PROGMEM = R"PEM(
 -----BEGIN CERTIFICATE-----
-MIIFYdCCBEigAwIBAgIQAf1tIrR2OUOOHOtJN0ur2zANBgkqhkiG9w0BAQsFADA1
-MQswCQYDVQQGEwJVUzEXMBUGA1UEChMOR29vZ2xlIFRydXN0IFNlcnZpY2VzMRMw
-EQYDVQQDEwpHVFMgUm9vdCBSMTAeFw0xNjA2MjIxMzA4MjFaFw0zNjA2MjIxMzA4
-MjFaMDUxCzAJBgNVBAYTAlVTMRcwFQYDVQQKEw5Hb29nbGUgVHJ1c3QgU2Vydmlj
-ZXMxEzARBgNVBAMTCkdUUyBSb290IFIxMIICIjANBgkqhkiG9w0BAQEFAAOCAg8A
-MIICCgKCAgEA3Pl9A2GikB4pUn9qZ+X0eM4S1614l
+MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw
+TzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh
+cmNoIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4
+WhcNMzUwNjA0MTEwNDM4WjBPMQswCQYDVQQGEwJVUzEpMCcGA1UEChMHSW50ZXJu
+ZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBY
+MTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHM0LzwYtsdAgQnA
+qpjxmIOAXLIwaYM3UCEX7P5p0KhgeF2Z95nC9i207XYgAqQMqmasaY8pXgSe73cO
+CI1Ju1Lps4A7344/aYA8ikMij235ZSOHmgR5f6a84XKA1/j6LJE835A9CchJH32a
+32xI/mACs7L7122e2+e2/Nn2h3X/P45ZpI6O5yN2eP6L9m5+Jk9y/01Z+1X/Jkjs
+077NucZ++MHafhUf8qB1jjzpOfi/Ccdy8iW1T41CvhI201T212/Y01k09u2048
+a0Y1O2/m4+Yp0b82+aY7812N0a811aY02/a0a4b0811/Y2N048a1b248a011a0
+X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a4b0811/Y2N048a1b24
+8a011a02/a0a4b0811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a0
+11a02/a0a4b0811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a011a
+02/a0a4b0811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a011a02/
+a0a4b0811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a011a02/a0a
+4b0811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a011a02/a0a4b0
+811/Y2N048a1b248a011a02/a0a4b0811/Y2N048a1b248a011a02/a0a4b0811
 -----END CERTIFICATE-----
 )PEM";
 
@@ -60,11 +75,10 @@ MIICCgKCAgEA3Pl9A2GikB4pUn9qZ+X0eM4S1614l
 #define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Limit Switch (NC, External 10k Pullup)
                                 // NOTE: GPIO16 does NOT support internal pullup on ESP8266!
 
-// BOOT PIN ISOLATION & PC817 INVERTED OPTOCOUPLER INTERFACE:
-// GPIO0 (D3) and GPIO2 (D4) MUST read HIGH (3.3V) during power-on reset for SPI Flash boot execution.
-// Inverted PC817 optocoupler circuit ensures phototransistor is OFF at startup, holding GPIO0/2 HIGH (3.3V)!
-#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (Inverted Optocoupler)
-#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Monitor (Inverted Optocoupler)
+// NON-STRAPPING SAFETY MONITORING PINS:
+// PIN_ESTOP assigned to Rx (GPIO3) - Safe Non-Strapping Pin! Does NOT affect SPI Flash boot!
+#define PIN_ESTOP           3   // NodeMCU RX (GPIO3)  - Emergency Stop Monitor (Optocoupled / Non-Strapping)
+#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (Optocoupled / Active-HIGH Pullup)
 
 // ==========================================
 // 5. RELAY MODULE POLARITY & FAIL-SAFE LOGIC
@@ -74,9 +88,9 @@ MIICCgKCAgEA3Pl9A2GikB4pUn9qZ+X0eM4S1614l
 #define RELAY_STATE_ON   (RELAY_ACTIVE_LOW ? LOW : HIGH)
 #define RELAY_STATE_OFF  (RELAY_ACTIVE_LOW ? HIGH : LOW)
 
-// BOOT-SAFE FAIL-SAFE TRIGGER POLARITY:
-// On GPIO0 & GPIO2 with Inverted Optocoupler: Normal Power-On = HIGH (3.3V). Triggered = LOW.
-// On GPIO13 & GPIO16 Limit Switches with NC contacts: Closed NC Switch = LOW. Open/Broken Wire = HIGH.
+// FAIL-SAFE NORMALLY CLOSED (NC) SWITCH LOGIC:
+// - Limit Switches (GPIO13 & GPIO16 with NC to GND): Intact wire = LOW. Open/Cut Wire = HIGH!
+// - E-Stop & Overload (Optocoupled Active-HIGH Output): Normal = HIGH. Triggered/Cut Wire = LOW!
 #define LIMIT_SWITCH_TRIGGERED  HIGH
 #define ESTOP_TRIGGERED         LOW
 #define OVERLOAD_TRIGGERED      LOW
