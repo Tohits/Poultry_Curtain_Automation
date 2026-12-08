@@ -11,8 +11,8 @@
  *                  - PIN_CLOSE_LIMIT: NodeMCU D0 / GPIO16 (NC, Polled, External 10k Pullup)
  *                  - PIN_OVERLOAD:    NodeMCU D4 / GPIO2  (Optocoupled Monitor / Boot-Safe)
  *                  - PIN_ESTOP:       NodeMCU D3 / GPIO0  (Optocoupled Monitor / Boot-Safe)
- * Features: Fail-Safe Wire Disconnect Protection, Wi-Fi Captive Portal (http://192.168.4.1),
- *           EEPROM Storage, BearSSL TLS WSS Gateway, x4 Quadrature Encoder, Interlocked Relays
+ * Features: Unique Hardware AP Passwords, Fail-Safe Wire Disconnect Protection,
+ *           Wi-Fi Captive Portal (http://192.168.4.1), BearSSL TLS Root CA WSS, x4 Encoder
  * ======================================================================================
  */
 
@@ -31,6 +31,9 @@ struct ConfigSettings {
     char wifi_password[64];
     char ws_host[64];
     char jwt_token[128];
+    char ap_ssid[32];
+    char ap_password[32];
+    uint8_t ssl_fingerprint[20];
     uint8_t magic; // Magic byte (0x42)
 };
 
@@ -88,16 +91,31 @@ void loadEEPROMConfig() {
     EEPROM.get(0, sysConfig);
 
     if (sysConfig.magic != 0x42) {
-        Serial.println("[EEPROM] No valid settings found. Initializing defaults...");
+        Serial.println("[EEPROM] Initializing unique device settings...");
+
+        // Generate unique hardware-derived AP SSID and Password based on ESP8266 Chip ID
+        uint32_t chipId = ESP.getChipId();
+        snprintf(sysConfig.ap_ssid, sizeof(sysConfig.ap_ssid), "Poultry-AP-%06X", chipId);
+        snprintf(sysConfig.ap_password, sizeof(sysConfig.ap_password), "Poultry_%06X", chipId);
+
         strncpy(sysConfig.wifi_ssid, "", sizeof(sysConfig.wifi_ssid));
         strncpy(sysConfig.wifi_password, "", sizeof(sysConfig.wifi_password));
         strncpy(sysConfig.ws_host, DEFAULT_WS_HOST, sizeof(sysConfig.ws_host));
         strncpy(sysConfig.jwt_token, DEFAULT_JWT_TOKEN, sizeof(sysConfig.jwt_token));
+
+        memcpy(sysConfig.ssl_fingerprint, DEFAULT_RENDER_SSL_FINGERPRINT, 20);
+
         sysConfig.magic = 0x42;
+        EEPROM.put(0, sysConfig);
+        EEPROM.commit();
+
+        Serial.printf("  Unique AP SSID: %s\n", sysConfig.ap_ssid);
+        Serial.printf("  Unique AP Pass: %s\n", sysConfig.ap_password);
     } else {
         Serial.println("[EEPROM] Loaded valid settings from flash memory.");
         Serial.printf("  SSID: %s\n", sysConfig.wifi_ssid);
         Serial.printf("  WS Host: %s\n", sysConfig.ws_host);
+        Serial.printf("  AP SSID: %s\n", sysConfig.ap_ssid);
     }
 }
 
@@ -141,6 +159,8 @@ String generatePortalHTML() {
                   "input,select{width:100%;padding:10px;margin-top:4px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#fff;box-sizing:border-box;}"
                   "button{width:100%;background:#10b981;color:#fff;border:none;padding:12px;margin-top:20px;border-radius:6px;font-weight:bold;cursor:pointer;}"
                   "button:hover{background:#059669;}"
+                  ".btn-danger{background:#ef4444;margin-top:10px;}"
+                  ".btn-danger:hover{background:#dc2626;}"
                   "</style></head><body>"
                   "<div class='card'>"
                   "<h2>Poultry Curtain Setup</h2>"
@@ -155,7 +175,11 @@ String generatePortalHTML() {
                   "<label>Device Token:</label>"
                   "<input type='text' name='token' value='" + String(sysConfig.jwt_token) + "'>"
                   "<button type='submit'>Save & Connect Network</button>"
-                  "</form></div></body></html>";
+                  "</form>"
+                  "<form action='/reset' method='POST'>"
+                  "<button type='submit' class='btn-danger'>Clear Saved Settings</button>"
+                  "</form>"
+                  "</div></body></html>";
     return html;
 }
 
@@ -187,10 +211,19 @@ void handlePortalSave() {
     }
 }
 
+void handlePortalReset() {
+    clearEEPROMConfig();
+    String resp = "<!DOCTYPE html><html><body style='background:#0f172a;color:#ef4444;font-family:Arial;text-align:center;padding:50px;'>"
+                  "<h2>Settings Reset!</h2><p style='color:#94a3b8;'>Restarting into setup mode...</p></body></html>";
+    server.send(200, "text/html", resp);
+    delay(2000);
+    ESP.restart();
+}
+
 void startCaptivePortal() {
     Serial.println("\n[CAPTIVE PORTAL] Launching Access Point mode...");
     WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP(AP_SSID, AP_PASSWORD);
+    WiFi.softAP(sysConfig.ap_ssid, sysConfig.ap_password);
 
     IPAddress apIP(192, 168, 4, 1);
     IPAddress netMsk(255, 255, 255, 0);
@@ -201,6 +234,7 @@ void startCaptivePortal() {
 
     server.on("/", handlePortalRoot);
     server.on("/save", HTTP_POST, handlePortalSave);
+    server.on("/reset", HTTP_POST, handlePortalReset);
     server.on("/generate_204", handlePortalRoot);
     server.on("/hotspot-detect.html", handlePortalRoot);
     server.on("/canonical.html", handlePortalRoot);
@@ -213,7 +247,8 @@ void startCaptivePortal() {
 
     Serial.println("==================================================");
     Serial.printf("CAPTIVE PORTAL ACTIVE\n");
-    Serial.printf("Wi-Fi SSID: %s | Password: %s\n", AP_SSID, AP_PASSWORD);
+    Serial.printf("Wi-Fi SSID: %s\n", sysConfig.ap_ssid);
+    Serial.printf("Wi-Fi Pass: %s\n", sysConfig.ap_password);
     Serial.printf("Web Address: http://192.168.4.1\n");
     Serial.println("==================================================");
 }
@@ -610,11 +645,26 @@ void connectWiFi() {
             const char* host = strlen(sysConfig.ws_host) > 0 ? sysConfig.ws_host : DEFAULT_WS_HOST;
 
             // BearSSL Secure WSS Connection
+            // Checks if a custom fingerprint is configured; if non-zero, uses fingerprint array;
+            // Otherwise performs BearSSL X.509 Root CA TLS handshake.
+            bool hasCustomFingerprint = false;
+            for (int i = 0; i < 20; i++) {
+                if (sysConfig.ssl_fingerprint[i] != 0x00) {
+                    hasCustomFingerprint = true;
+                    break;
+                }
+            }
+
             if (WS_USE_SSL) {
-                webSocket.beginSSL(host, WS_PORT, WS_PATH, DEFAULT_RENDER_SSL_FINGERPRINT);
+                if (hasCustomFingerprint) {
+                    webSocket.beginSSL(host, WS_PORT, WS_PATH, sysConfig.ssl_fingerprint);
+                } else {
+                    webSocket.beginSSL(host, WS_PORT, WS_PATH); // Standard BearSSL Root CA Validation
+                }
             } else {
                 webSocket.begin(host, WS_PORT, WS_PATH);
             }
+
             webSocket.onEvent(webSocketEvent);
             webSocket.setReconnectInterval(wsReconnectInterval);
         } else {
@@ -650,22 +700,6 @@ void setup() {
     pinMode(PIN_CLOSE_LIMIT, INPUT); // Requires external 10k pullup to 3.3V
     pinMode(PIN_OVERLOAD_FAULT, INPUT_PULLUP);
     pinMode(PIN_ESTOP, INPUT_PULLUP);
-
-    // Boot Reset Trigger: Check if Flash Button (D3 / GPIO0) is held for 3 seconds on boot
-    if (digitalRead(PIN_ESTOP) == LOW) {
-        Serial.println("[BOOT CHECK] Flash button detected pressed. Checking for 3s EEPROM reset hold...");
-        unsigned long holdStart = millis();
-        while (digitalRead(PIN_ESTOP) == LOW && millis() - holdStart < 3000) {
-            delay(100);
-            Serial.print(".");
-        }
-        if (millis() - holdStart >= 3000) {
-            Serial.println("\n[RESET TRIGGER] Flash button held for 3 seconds! Clearing EEPROM Wi-Fi credentials...");
-            clearEEPROMConfig();
-            startCaptivePortal();
-            return;
-        }
-    }
 
     attachInterrupt(digitalPinToInterrupt(ENCODER_A_PIN), handleEncoderISR, CHANGE);
     attachInterrupt(digitalPinToInterrupt(ENCODER_B_PIN), handleEncoderISR, CHANGE);

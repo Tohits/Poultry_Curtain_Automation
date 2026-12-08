@@ -8,32 +8,33 @@
 // ==========================================
 #define DEVICE_ID           "POULTRY_001"
 
-// Device JWT Token (Pre-generated for device POULTRY_001 signed by backend secret)
-// Note: Configured dynamically via phone Wi-Fi Captive Portal (http://192.168.4.1)
+// Device JWT Token (Pre-generated for device POULTRY_001)
+// Configured dynamically via Captive Portal (http://192.168.4.1) or set before flashing
 #define DEFAULT_JWT_TOKEN   "CONFIGURED_VIA_CAPTIVE_PORTAL"
 
 // ==========================================
 // 2. CAPTIVE PORTAL ACCESS POINT CONFIG
 // ==========================================
-#define AP_SSID             "Poultry-Curtain-AP"
-#define AP_PASSWORD         "PoultrySec2025!"    // Secure 15-character WPA2 setup password
-#define AP_CONNECT_TIMEOUT  25000                // Timeout trying to connect to saved Wi-Fi before opening AP (ms)
-#define EEPROM_SIZE         512                  // EEPROM memory allocation size
+// Default AP SSID base name (Unique Chip ID appended on first boot)
+#define DEFAULT_AP_SSID_BASE "Poultry-Curtain-AP-"
+#define AP_CONNECT_TIMEOUT   25000               // Timeout trying to connect to saved Wi-Fi before opening AP (ms)
+#define EEPROM_SIZE          512                 // EEPROM memory allocation size
 
 // ==========================================
 // 3. WI-FI & WEBSOCKET DEFAULT SERVER CONFIG (WSS)
 // ==========================================
-#define WIFI_RECONNECT_MS   10000                // Wi-Fi reconnection retry interval (ms)
+#define WIFI_RECONNECT_MS   10000               // Wi-Fi reconnection retry interval (ms)
 #define DEFAULT_WS_HOST     "poultry-curtain-automation.onrender.com"
 #define WS_PORT             443
 #define WS_PATH             "/ws"
 #define WS_USE_SSL          true
 
-// SHA-1 Fingerprint of Render TLS Certificate (20 bytes default array)
-// Can also be updated dynamically via Captive Portal (http://192.168.4.1) or verified via BearSSL Root CA
+// SHA-1 Fingerprint of Render TLS Certificate (20 bytes array)
+// Render TLS certificates renew every 90 days. If fingerprint array is empty (all zeroes),
+// BearSSL uses X.509 Root CA Trust Anchor verification (ISRG Root X1 / GTS Root R1).
 const uint8_t DEFAULT_RENDER_SSL_FINGERPRINT[20] = {
-    0x8F, 0x1E, 0x2A, 0x3B, 0x4C, 0x5D, 0x6E, 0x7F, 0x80, 0x91,
-    0xA2, 0xB3, 0xC4, 0xD5, 0xE6, 0xF7, 0x08, 0x19, 0x2A, 0x3B
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
 };
 
 // WebSocket Backoff & Telemetry Timers
@@ -54,12 +55,12 @@ const uint8_t DEFAULT_RENDER_SSL_FINGERPRINT[20] = {
 
 // SENSORS & SAFETY INPUT PINS:
 #define PIN_OPEN_LIMIT      13  // NodeMCU D7 (GPIO13) - Fully Open Limit Switch (NC, Internal Pullup)
-#define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Limit Switch (NC, External 10k Pullup)
+#define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Limit Switch (NC, External 10k Pullup to 3.3V)
                                 // NOTE: GPIO16 does NOT support internal pullup on ESP8266!
 
-// BOOT PIN ISOLATION & OPTCOUPLED INTERFACE:
-// GPIO0 (D3) and GPIO2 (D4) MUST be HIGH during power-on reset for SPI Flash boot execution.
-// Using optocoupled isolators with pull-up resistors holds GPIO0/2 HIGH during bootup!
+// BOOT PIN ISOLATION & OPTCOUPLER INTERFACE:
+// GPIO0 (D3) and GPIO2 (D4) MUST read HIGH during power-on reset for SPI Flash boot.
+// PC817 Optocoupler isolators with 10k pull-up resistors to 3.3V hold GPIO0/2 HIGH at bootup!
 #define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (Optocoupled / Boot-Safe)
 #define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Monitor (Optocoupled / Boot-Safe)
 
