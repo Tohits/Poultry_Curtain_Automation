@@ -6,7 +6,15 @@ const cors = require('cors');
 require('dotenv').config();
 
 const PORT = process.env.PORT || 10000;
-const JWT_SECRET = process.env.JWT_SECRET || 'super_secret_jwt_signing_key_poultry_farm_2025';
+const JWT_SECRET = process.env.JWT_SECRET;
+const ADMIN_API_KEY = process.env.ADMIN_API_KEY;
+
+// SECURITY CHECK: Require JWT_SECRET from environment
+if (!JWT_SECRET) {
+    console.error('CRITICAL SECURITY ERROR: JWT_SECRET environment variable is not defined!');
+    console.error('Please configure JWT_SECRET in your .env or Render dashboard environment settings.');
+    process.exit(1);
+}
 
 const app = express();
 app.use(express.json());
@@ -15,22 +23,22 @@ app.use(cors());
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server, path: '/ws' });
 
-// Store active connections
-// Map of deviceId -> WebSocket connection
-const devices = new Map();
-// Set of client WebSocket connections
-const clients = new Set();
+// Active connections storage
+const devices = new Map(); // deviceId -> ws
+const clients = new Set(); // client ws set
 
-// Store latest state of device POULTRY_001
 let latestDeviceState = {
     deviceId: 'POULTRY_001',
     position: 0,
     targetPosition: 0,
+    encoderCount: 0,
     motorState: 'stopped',
     moving: false,
     calibrated: false,
     fault: false,
     faultReason: '',
+    wifiSsid: 'Not Connected',
+    ipAddress: '0.0.0.0',
     lastUpdated: new Date().toISOString()
 };
 
@@ -85,8 +93,15 @@ app.post('/api/control', (req, res) => {
     res.json({ success: true, message: `Command ${command} sent to ${deviceId}`, commandId });
 });
 
-// Helper endpoint to generate a fresh device JWT token for testing / flashing
+// SECURED Device Token Generation Endpoint (Admin Key or Development Mode Only)
 app.get('/api/token/generate-device-token', (req, res) => {
+    const reqAdminKey = req.headers['x-admin-key'];
+    const isDev = process.env.NODE_ENV === 'development';
+
+    if (!isDev && (!ADMIN_API_KEY || reqAdminKey !== ADMIN_API_KEY)) {
+        return res.status(401).json({ success: false, message: 'Unauthorized: Valid x-admin-key required' });
+    }
+
     const token = jwt.sign(
         { role: 'device', deviceId: 'POULTRY_001' },
         JWT_SECRET,
@@ -102,14 +117,13 @@ wss.on('connection', (ws, req) => {
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     console.log(`[WSS CONNECT] Incoming connection from IP: ${ip}`);
 
-    let socketType = 'UNKNOWN'; // 'DEVICE' or 'CLIENT'
+    let socketType = 'UNKNOWN';
     let assignedDeviceId = null;
 
     ws.on('message', (message) => {
         try {
             const data = JSON.parse(message.toString());
 
-            // 1. AUTHENTICATION HANDSHAKE
             if (data.type === 'AUTH') {
                 const { token } = data;
                 if (!token) {
@@ -144,7 +158,6 @@ wss.on('connection', (ws, req) => {
                             role: 'client'
                         }));
 
-                        // Send latest known device state immediately upon client auth
                         ws.send(JSON.stringify({
                             type: 'STATUS',
                             data: latestDeviceState,
@@ -159,13 +172,11 @@ wss.on('connection', (ws, req) => {
                 return;
             }
 
-            // Unauthenticated message rejection
             if (socketType === 'UNKNOWN') {
                 ws.send(JSON.stringify({ type: 'ERROR', message: 'Send AUTH message first' }));
                 return;
             }
 
-            // 2. DEVICE STATUS MESSAGES (NodeMCU -> Backend -> Clients)
             if (socketType === 'DEVICE' && data.type === 'STATUS') {
                 latestDeviceState = {
                     ...latestDeviceState,
@@ -173,7 +184,6 @@ wss.on('connection', (ws, req) => {
                     lastUpdated: new Date().toISOString()
                 };
 
-                // Broadcast updated status to all web clients
                 const broadcastPayload = JSON.stringify({
                     type: 'STATUS',
                     data: latestDeviceState,
@@ -187,7 +197,6 @@ wss.on('connection', (ws, req) => {
                 });
             }
 
-            // DEVICE COMMAND RESULT (NodeMCU -> Backend -> Clients)
             if (socketType === 'DEVICE' && data.type === 'COMMAND_RESULT') {
                 const broadcastPayload = JSON.stringify(data);
                 clients.forEach(client => {
@@ -197,7 +206,6 @@ wss.on('connection', (ws, req) => {
                 });
             }
 
-            // 3. CLIENT COMMAND ROUTING (Web App -> Backend -> NodeMCU)
             if (socketType === 'CLIENT' && (data.type === 'SET_POSITION' || data.type === 'STOP' || data.type === 'START_HOMING' || data.type === 'CLEAR_FAULT')) {
                 const targetDevice = data.deviceId || 'POULTRY_001';
                 const deviceWs = devices.get(targetDevice);
@@ -224,7 +232,6 @@ wss.on('connection', (ws, req) => {
             devices.delete(assignedDeviceId);
             console.log(`[DISCONNECT] Device ${assignedDeviceId} offline.`);
 
-            // Notify all clients that device went offline
             const offlinePayload = JSON.stringify({
                 type: 'STATUS',
                 data: { ...latestDeviceState, moving: false, motorState: 'offline' },
@@ -246,6 +253,6 @@ wss.on('connection', (ws, req) => {
 server.listen(PORT, () => {
     console.log(`==================================================`);
     console.log(`POULTRY AUTOMATION BACKEND SERVER ACTIVE ON PORT ${PORT}`);
-    console.log(`WebSocket Endpoint: wss://0.0.0.0:${PORT}/ws`);
+    console.log(`WebSocket Gateway: wss://0.0.0.0:${PORT}/ws`);
     console.log(`==================================================`);
 });

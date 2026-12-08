@@ -7,10 +7,12 @@
  *                  - RELAY_CLOSE_PIN: NodeMCU D2 / GPIO4
  * Rotary Encoder:  - ENCODER_A_PIN:   NodeMCU D5 / GPIO14 (Hardware Interrupt, x4 Quadrature)
  *                  - ENCODER_B_PIN:   NodeMCU D6 / GPIO12 (Hardware Interrupt, x4 Quadrature)
- * Limits & Safety: - PIN_OPEN_LIMIT:  NodeMCU D7 / GPIO13 (NC, Internal Pullup)
+ * Safety & Limits: - PIN_OPEN_LIMIT:  NodeMCU D7 / GPIO13 (NC, Fail-Safe Wire Disconnect = HIGH)
  *                  - PIN_CLOSE_LIMIT: NodeMCU D0 / GPIO16 (NC, Polled, External 10k Pullup)
- * Features: Advanced Wi-Fi Captive Portal (192.168.4.1), Vendor Hotspot Detection Redirects,
- *           EEPROM Storage, Boot Reset Button Trigger, Overshoot Compensation, Interlocks
+ *                  - PIN_OVERLOAD:    NodeMCU D4 / GPIO2  (Optocoupled Monitor)
+ *                  - PIN_ESTOP:       NodeMCU D3 / GPIO0  (Optocoupled Monitor / Boot-Safe)
+ * Features: Fail-Safe Wire Disconnect Protection, Wi-Fi Captive Portal, EEPROM Storage,
+ *           BearSSL TLS WSS Gateway, x4 Quadrature Encoder, Interlocked Relay Drivers
  * ======================================================================================
  */
 
@@ -23,15 +25,13 @@
 #include <ArduinoJson.h>
 #include "config.h"
 
-// ==========================================
-// EEPROM STORAGE STRUCTURE
-// ==========================================
+// EEPROM Storage Structure
 struct ConfigSettings {
     char wifi_ssid[32];
     char wifi_password[64];
     char ws_host[64];
     char jwt_token[128];
-    uint8_t magic; // Magic byte (0x42) verifying valid configuration
+    uint8_t magic; // Magic byte (0x42)
 };
 
 ConfigSettings sysConfig;
@@ -44,7 +44,7 @@ const byte DNS_PORT = 53;
 bool captivePortalActive = false;
 unsigned long captivePortalStartTime = 0;
 
-// Motor & System Enums
+// Motor State Machine
 enum MotorState {
     MOTOR_STOPPED = 0,
     MOTOR_OPENING = 1,
@@ -118,7 +118,7 @@ void clearEEPROMConfig() {
 }
 
 // ==========================================
-// ADVANCED CAPTIVE PORTAL WEB SERVER
+// CAPTIVE PORTAL WEB SERVER
 // ==========================================
 String generatePortalHTML() {
     int n = WiFi.scanNetworks();
@@ -143,8 +143,8 @@ String generatePortalHTML() {
                   "button:hover{background:#059669;}"
                   "</style></head><body>"
                   "<div class='card'>"
-                  "<h2>🐔 Poultry Curtain Setup</h2>"
-                  "<p style='font-size:13px;color:#94a3b8;'>Connect NodeMCU to your farm Wi-Fi router.</p>"
+                  "<h2>Poultry Curtain Setup</h2>"
+                  "<p style='font-size:13px;color:#94a3b8;'>Connect NodeMCU to farm Wi-Fi router.</p>"
                   "<form action='/save' method='POST'>"
                   "<label>Select Farm Wi-Fi Network:</label>"
                   "<select name='ssid'>" + options + "</select>"
@@ -178,7 +178,7 @@ void handlePortalSave() {
         saveEEPROMConfig();
 
         String resp = "<!DOCTYPE html><html><body style='background:#0f172a;color:#10b981;font-family:Arial;text-align:center;padding:50px;'>"
-                      "<h2>Settings Saved Successfully!</h2><p style='color:#94a3b8;'>NodeMCU is restarting and connecting to " + reqSsid + "...</p></body></html>";
+                      "<h2>Settings Saved!</h2><p style='color:#94a3b8;'>NodeMCU is restarting...</p></body></html>";
         server.send(200, "text/html", resp);
         delay(2000);
         ESP.restart();
@@ -197,19 +197,15 @@ void startCaptivePortal() {
     WiFi.softAPConfig(apIP, apIP, netMsk);
 
     dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
-    dnsServer.start(DNS_PORT, "*", apIP); // Catch-all DNS redirect to 192.168.4.1
+    dnsServer.start(DNS_PORT, "*", apIP);
 
-    // Portal endpoints
     server.on("/", handlePortalRoot);
     server.on("/save", HTTP_POST, handlePortalSave);
-
-    // Common mobile operating system captive portal detection endpoints
-    server.on("/generate_204", handlePortalRoot);        // Android
-    server.on("/hotspot-detect.html", handlePortalRoot); // iOS / Apple
-    server.on("/canonical.html", handlePortalRoot);      // Firefox
-    server.on("/connecttest.txt", handlePortalRoot);     // Windows
-
-    server.onNotFound(handlePortalRoot);                 // Fallback catch-all
+    server.on("/generate_204", handlePortalRoot);
+    server.on("/hotspot-detect.html", handlePortalRoot);
+    server.on("/canonical.html", handlePortalRoot);
+    server.on("/connecttest.txt", handlePortalRoot);
+    server.onNotFound(handlePortalRoot);
     server.begin();
 
     captivePortalActive = true;
@@ -242,12 +238,12 @@ void ICACHE_RAM_ATTR handleEncoderISR() {
             (lastState == 0b01 && currentState == 0b11) ||
             (lastState == 0b11 && currentState == 0b10) ||
             (lastState == 0b10 && currentState == 0b00)) {
-            encoderCount++; // Clockwise / Opening
+            encoderCount++; // CW / Opening
         } else if ((lastState == 0b00 && currentState == 0b10) ||
                    (lastState == 0b10 && currentState == 0b11) ||
                    (lastState == 0b11 && currentState == 0b01) ||
                    (lastState == 0b01 && currentState == 0b00)) {
-            encoderCount--; // Counter-Clockwise / Closing
+            encoderCount--; // CCW / Closing
         }
         lastState = currentState;
         lastEncoderPulseTime = millis();
@@ -496,24 +492,29 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
 }
 
 // ==========================================
-// MONITORING & SAFETY POLLING ENGINE
+// MONITORING & FAIL-SAFE POLLING ENGINE
 // ==========================================
 void checkSafetyAndLimits() {
+    // FAIL-SAFE NORMALLY CLOSED (NC) SWITCH MONITORING:
+    // With NC switches wired to GND with pullups:
+    // Closed switch / normal wire = LOW.
+    // Open switch / Limit Hit / E-Stop Pressed / WIRE BROKEN = HIGH!
     if (digitalRead(PIN_ESTOP) == ESTOP_TRIGGERED) {
         if (currentMotorState != MOTOR_FAULT) {
-            triggerFault("EMERGENCY_STOP_BUTTON_PRESSED");
+            triggerFault("EMERGENCY_STOP_BUTTON_PRESSED_OR_WIRE_DISCONNECTED");
         }
         return;
     }
 
     if (digitalRead(PIN_OVERLOAD_FAULT) == OVERLOAD_TRIGGERED) {
         if (currentMotorState != MOTOR_FAULT) {
-            triggerFault("MOTOR_THERMAL_OVERLOAD_TRIPPED");
+            triggerFault("MOTOR_THERMAL_OVERLOAD_TRIPPED_OR_WIRE_DISCONNECTED");
         }
         return;
     }
 
     bool openLimitHit = (digitalRead(PIN_OPEN_LIMIT) == LIMIT_SWITCH_TRIGGERED);
+    // GPIO16 (D0) Polled Input (requires external 10k pullup to 3.3V)
     bool closeLimitHit = (digitalRead(PIN_CLOSE_LIMIT) == LIMIT_SWITCH_TRIGGERED);
 
     if (currentMotorState == MOTOR_OPENING) {
@@ -522,6 +523,7 @@ void checkSafetyAndLimits() {
             encoderCount = ENCODER_MAX_COUNT;
             currentPositionPercent = 100;
             isCalibrated = true;
+            Serial.println("[LIMIT HIT / FAIL-SAFE] Fully Open limit triggered or wire disconnected. Both relays OFF.");
             sendStatusUpdate();
             return;
         }
@@ -533,6 +535,7 @@ void checkSafetyAndLimits() {
             encoderCount = ENCODER_MIN_COUNT;
             currentPositionPercent = 0;
             isCalibrated = true;
+            Serial.println("[LIMIT HIT / FAIL-SAFE] Fully Closed limit (GPIO16) triggered or wire disconnected. Position calibrated = 0%.");
             sendStatusUpdate();
             return;
         }
@@ -541,11 +544,13 @@ void checkSafetyAndLimits() {
     if (currentMotorState == MOTOR_OPENING) {
         if (encoderCount >= targetEncoderCount - POSITION_TOLERANCE - MOTOR_OVERSHOOT_COMPENSATION) {
             safeStopMotor();
+            Serial.printf("[TARGET REACHED] Position = %d%% (Encoder: %d)\n", targetPositionPercent, (int)encoderCount);
             sendStatusUpdate();
         }
     } else if (currentMotorState == MOTOR_CLOSING) {
         if (encoderCount <= targetEncoderCount + POSITION_TOLERANCE + MOTOR_OVERSHOOT_COMPENSATION) {
             safeStopMotor();
+            Serial.printf("[TARGET REACHED] Position = %d%%\n", targetPositionPercent);
             sendStatusUpdate();
         }
     }
@@ -603,6 +608,8 @@ void connectWiFi() {
             Serial.printf("  IP Address: %s\n", WiFi.localIP().toString().c_str());
 
             const char* host = strlen(sysConfig.ws_host) > 0 ? sysConfig.ws_host : DEFAULT_WS_HOST;
+
+            // BearSSL Secure WSS Connection
             if (WS_USE_SSL) {
                 webSocket.beginSSL(host, WS_PORT, WS_PATH, RENDER_SSL_FINGERPRINT);
             } else {
@@ -643,22 +650,6 @@ void setup() {
     pinMode(PIN_CLOSE_LIMIT, INPUT); // Requires external 10k pullup to 3.3V
     pinMode(PIN_OVERLOAD_FAULT, INPUT_PULLUP);
     pinMode(PIN_ESTOP, INPUT_PULLUP);
-
-    // Boot Reset Trigger: Check if Flash Button (D3 / GPIO0) is held for 3 seconds on boot
-    if (digitalRead(PIN_ESTOP) == LOW) {
-        Serial.println("[BOOT CHECK] Flash button detected pressed. Checking for 3s EEPROM reset hold...");
-        unsigned long holdStart = millis();
-        while (digitalRead(PIN_ESTOP) == LOW && millis() - holdStart < 3000) {
-            delay(100);
-            Serial.print(".");
-        }
-        if (millis() - holdStart >= 3000) {
-            Serial.println("\n[RESET TRIGGER] Flash button held for 3 seconds! Clearing EEPROM Wi-Fi credentials...");
-            clearEEPROMConfig();
-            startCaptivePortal();
-            return;
-        }
-    }
 
     attachInterrupt(digitalPinToInterrupt(ENCODER_A_PIN), handleEncoderISR, CHANGE);
     attachInterrupt(digitalPinToInterrupt(ENCODER_B_PIN), handleEncoderISR, CHANGE);

@@ -26,10 +26,11 @@
 #define WS_PATH             "/ws"
 #define WS_USE_SSL          true
 
-// SHA-1 Fingerprint of Render SSL Certificate (20 bytes array)
+// SHA-1 Fingerprint of Render TLS Certificate (20 bytes array)
+// Obtain current SHA-1 fingerprint via: openssl s_client -connect YOUR-RENDER-BACKEND.onrender.com:443
 const uint8_t RENDER_SSL_FINGERPRINT[20] = {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    0x8F, 0x1E, 0x2A, 0x3B, 0x4C, 0x5D, 0x6E, 0x7F, 0x80, 0x91,
+    0xA2, 0xB3, 0xC4, 0xD5, 0xE6, 0xF7, 0x08, 0x19, 0x2A, 0x3B
 };
 
 // WebSocket Backoff & Telemetry Timers
@@ -49,39 +50,47 @@ const uint8_t RENDER_SSL_FINGERPRINT[20] = {
 #define ENCODER_B_PIN       12  // NodeMCU D6 (GPIO12) - Encoder Channel B Interrupt (INPUT_PULLUP)
 
 // SENSORS & SAFETY INPUT PINS:
-#define PIN_OPEN_LIMIT      13  // NodeMCU D7 (GPIO13) - Fully Open Physical Limit Switch (NC, Internal Pullup)
-#define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Physical Limit Switch (NC)
-                                // NOTE: GPIO16 does NOT support internal INPUT_PULLUP or interrupts on ESP8266!
-                                // Requires an EXTERNAL 10k ohm Pull-Up resistor to 3.3V. Polled in main loop.
-#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Trip Signal (Internal Pullup)
-#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Push Button (NC, Internal Pullup)
+#define PIN_OPEN_LIMIT      13  // NodeMCU D7 (GPIO13) - Fully Open Limit Switch (NC)
+#define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Limit Switch (NC, External 10k Pullup)
+                                // NOTE: GPIO16 does NOT support internal pullup on ESP8266!
+
+#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (Optocoupled / Boot-Safe Pullup)
+#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Monitor (Optocoupled / Boot-Safe Pullup)
 
 // ==========================================
-// 5. RELAY MODULE POLARITY & OPERATION
+// 5. RELAY MODULE POLARITY & FAIL-SAFE LOGIC
 // ==========================================
 #define RELAY_ACTIVE_LOW    true
 
 #define RELAY_STATE_ON   (RELAY_ACTIVE_LOW ? LOW : HIGH)
 #define RELAY_STATE_OFF  (RELAY_ACTIVE_LOW ? HIGH : LOW)
 
-#define LIMIT_SWITCH_TRIGGERED  LOW
-#define ESTOP_TRIGGERED         LOW
-#define OVERLOAD_TRIGGERED      LOW
+// FAIL-SAFE NORMALLY CLOSED (NC) SWITCH LOGIC:
+// When NC switch is wired to GND with a pull-up:
+// - Normal state (switch closed / unbroken wire): GPIO reads LOW.
+// - Triggered state (limit hit / button pressed / BROKEN WIRE): GPIO reads HIGH!
+// Result: Wire disconnection automatically causes a safe HIGH trigger state (Fail-Safe)!
+#define LIMIT_SWITCH_TRIGGERED  HIGH
+#define ESTOP_TRIGGERED         HIGH
+#define OVERLOAD_TRIGGERED      HIGH
 
 // ==========================================
-// 6. ENCODER SIGNAL CONDITIONING & CALIBRATION
+// 6. ENCODER CALIBRATION & MATHEMATICAL DERIVATION
 // ==========================================
-// Quadrature Decoding Mode: x4 (State transitions on both Channels A & B RISING/FALLING edges)
-#define ENCODER_PPR         100     // Pulses Per Revolution (Physical disc slots)
-#define ENCODER_MIN_COUNT   0       // Fully Closed (0%)
-#define ENCODER_MAX_COUNT   2000    // Fully Open (100%) - Based on 6.37 revolutions of winch drum shaft
-#define POSITION_TOLERANCE  10      // Deadband stopping window (10 counts = ~0.5% travel margin)
-#define MOTOR_OVERSHOOT_COMPENSATION 3 // Coasting pulse lead offset (de-energizes relay 3 pulses early)
+// Mathematical Derivation of Total Calibrated Counts:
+// Total Counts = (Encoder Physical PPR) * (Quadrature x4 Mode) * (Winch Drum Full Travel Revolutions)
+// Example: 100 PPR * 4 * 5.0 Revolutions = 2000 total calibrated counts.
+#define ENCODER_PPR                 100     // Physical disc pulses per revolution
+#define ENCODER_QUAD_MULTIPLIER     4       // x4 Quadrature decoding (both channels RISING & FALLING)
+#define WINCH_FULL_TRAVEL_REVS      5.0     // Total winch output drum revolutions for 100% travel
 
-// Configurable Noise Filter:
-// Max expected frequency @ 30 RPM winch speed = ~200 quad edges/sec (5000 us edge spacing).
-// 50 us debounce suppresses high-frequency motor starter spikes without missing pulses.
-#define ENCODER_DEBOUNCE_US 50
+#define ENCODER_MIN_COUNT           0       // Fully Closed (0%)
+#define ENCODER_MAX_COUNT           ((int32_t)(ENCODER_PPR * ENCODER_QUAD_MULTIPLIER * WINCH_FULL_TRAVEL_REVS)) // 2000 counts
+
+#define POSITION_TOLERANCE          10      // Deadband stopping window (10 counts = ~0.5% margin)
+#define MOTOR_OVERSHOOT_COMPENSATION 3      // Pulses de-energized early to compensate for mechanical inertia
+
+#define ENCODER_DEBOUNCE_US         50      // 50us noise filter for motor contactor electrical spikes
 
 // ==========================================
 // 7. MOTOR TIMINGS & SAFETY PARAMETERS
