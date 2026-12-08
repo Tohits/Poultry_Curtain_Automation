@@ -109,7 +109,28 @@ app.get('/api/token/generate-device-token', (req, res) => {
     );
     res.json({ success: true, deviceId: 'POULTRY_001', token });
 });
+app.get('/api/token/generate-client-token', (req, res) => {
+  const adminKey = req.headers['x-admin-key'];
 
+  if (!ADMIN_API_KEY || adminKey !== ADMIN_API_KEY) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized'
+    });
+  }
+
+  const token = jwt.sign(
+    { role: 'client', clientId: 'POULTRY_DASHBOARD' },
+    JWT_SECRET,
+    { expiresIn: '8h' }
+  );
+
+  res.json({
+    success: true,
+    token,
+    expiresIn: '8h'
+  });
+});
 // ==========================================
 // WEBSOCKET GATEWAY & ROUTING
 // ==========================================
