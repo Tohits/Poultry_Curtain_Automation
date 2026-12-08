@@ -7,6 +7,9 @@
 // 1. DEVICE IDENTIFICATION & DEFAULT AUTH
 // ==========================================
 #define DEVICE_ID           "POULTRY_001"
+
+// Device JWT Token (Pre-generated for device POULTRY_001 signed by backend secret)
+// Note: Can be set here before flashing OR configured via Wi-Fi Captive Portal (http://192.168.4.1)
 #define DEFAULT_JWT_TOKEN   "YOUR_DEVICE_SPECIFIC_JWT_TOKEN"
 
 // ==========================================
@@ -21,13 +24,14 @@
 // 3. WI-FI & WEBSOCKET DEFAULT SERVER CONFIG (WSS)
 // ==========================================
 #define WIFI_RECONNECT_MS   10000               // Wi-Fi reconnection retry interval (ms)
-#define DEFAULT_WS_HOST     "YOUR-RENDER-BACKEND.onrender.com"
+#define DEFAULT_WS_HOST     "poultry-curtain-automation.onrender.com"
 #define WS_PORT             443
 #define WS_PATH             "/ws"
 #define WS_USE_SSL          true
 
 // SHA-1 Fingerprint of Render TLS Certificate (20 bytes array)
-// Obtain current SHA-1 fingerprint via: openssl s_client -connect YOUR-RENDER-BACKEND.onrender.com:443
+// Note: Render uses Google Trust Services / Let's Encrypt certificates.
+// Update fingerprint if using certificate pinning, or rely on BearSSL Root CA handshake.
 const uint8_t RENDER_SSL_FINGERPRINT[20] = {
     0x8F, 0x1E, 0x2A, 0x3B, 0x4C, 0x5D, 0x6E, 0x7F, 0x80, 0x91,
     0xA2, 0xB3, 0xC4, 0xD5, 0xE6, 0xF7, 0x08, 0x19, 0x2A, 0x3B
@@ -50,12 +54,15 @@ const uint8_t RENDER_SSL_FINGERPRINT[20] = {
 #define ENCODER_B_PIN       12  // NodeMCU D6 (GPIO12) - Encoder Channel B Interrupt (INPUT_PULLUP)
 
 // SENSORS & SAFETY INPUT PINS:
-#define PIN_OPEN_LIMIT      13  // NodeMCU D7 (GPIO13) - Fully Open Limit Switch (NC)
+#define PIN_OPEN_LIMIT      13  // NodeMCU D7 (GPIO13) - Fully Open Limit Switch (NC, Internal Pullup)
 #define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Limit Switch (NC, External 10k Pullup)
                                 // NOTE: GPIO16 does NOT support internal pullup on ESP8266!
 
-#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (Optocoupled / Boot-Safe Pullup)
-#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Monitor (Optocoupled / Boot-Safe Pullup)
+// BOOT PIN ISOLATION NOTE:
+// GPIO0 (D3) and GPIO2 (D4) MUST be HIGH during bootup for normal SPI Flash execution.
+// Optocouplers or Active-HIGH pullup monitoring circuits ensure pins are held HIGH at bootup!
+#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (Optocoupled / Boot-Safe)
+#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Monitor (Optocoupled / Boot-Safe)
 
 // ==========================================
 // 5. RELAY MODULE POLARITY & FAIL-SAFE LOGIC
