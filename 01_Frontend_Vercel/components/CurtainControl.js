@@ -2,10 +2,16 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 
-const DEFAULT_WS_URL = 'wss://poultry-curtain-automation.onrender.com/ws';
+const DEFAULT_WS_HOST = 'poultry-curtain-automation.onrender.com';
 
 export default function CurtainControl() {
-  const [wsUrl, setWsUrl] = useState(DEFAULT_WS_URL);
+  const [wsHost, setWsHost] = useState(DEFAULT_WS_HOST);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [clientToken, setClientToken] = useState('');
+  const [authenticated, setAuthenticated] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [loggingIn, setLoggingIn] = useState(false);
+
   const [connected, setConnected] = useState(false);
   const [deviceOnline, setDeviceOnline] = useState(false);
   const [targetSlider, setTargetSlider] = useState(50);
@@ -17,7 +23,9 @@ export default function CurtainControl() {
     moving: false,
     calibrated: false,
     fault: false,
-    faultReason: ''
+    faultReason: '',
+    wifiSsid: 'Connecting...',
+    ipAddress: '0.0.0.0'
   });
   const [logs, setLogs] = useState([]);
 
@@ -27,16 +35,62 @@ export default function CurtainControl() {
     setLogs(prev => [`[${new Date().toLocaleTimeString()}] ${msg}`, ...prev.slice(0, 49)]);
   };
 
-  const connectWebSocket = () => {
+  // Login handler
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    if (!passwordInput) {
+      setLoginError('Please enter dashboard password');
+      return;
+    }
+
+    setLoggingIn(true);
+    setLoginError('');
+
+    try {
+      const res = await fetch(`https://${wsHost}/api/dashboard-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passwordInput })
+      });
+
+      const data = await res.json();
+      if (data.success && data.token) {
+        setClientToken(data.token);
+        sessionStorage.setItem('poultry_dashboard_token', data.token);
+        addLog('Dashboard authenticated successfully via HTTPS.');
+        connectWebSocket(data.token);
+      } else {
+        setLoginError(data.message || 'Invalid password');
+      }
+    } catch (err) {
+      setLoginError('Network error connecting to backend server');
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const handleLogout = () => {
+    setClientToken('');
+    setAuthenticated(false);
+    sessionStorage.removeItem('poultry_dashboard_token');
+    if (wsRef.current) wsRef.current.close();
+    addLog('Logged out of dashboard.');
+  };
+
+  const connectWebSocket = (tokenToUse) => {
+    const activeToken = tokenToUse || clientToken || sessionStorage.getItem('poultry_dashboard_token');
+    if (!activeToken) return;
+
     if (wsRef.current) wsRef.current.close();
 
-    addLog(`Connecting to WebSocket: ${wsUrl}`);
+    const wsUrl = `wss://${wsHost}/ws`;
+    addLog(`Connecting to WebSocket Gateway: ${wsUrl}`);
     const ws = new WebSocket(wsUrl);
 
     ws.onopen = () => {
       setConnected(true);
-      addLog('WebSocket connection established. Sending Client AUTH...');
-      ws.send(JSON.stringify({ type: 'AUTH', clientAuth: true }));
+      addLog('WebSocket connected. Transmitting JWT Auth Token...');
+      ws.send(JSON.stringify({ type: 'AUTH', token: activeToken }));
     };
 
     ws.onmessage = (event) => {
@@ -50,9 +104,17 @@ export default function CurtainControl() {
             setDeviceOnline(data.deviceOnline);
           }
         } else if (data.type === 'COMMAND_RESULT') {
-          addLog(`Result (${data.status}): ${data.message}`);
+          addLog(`Command Result (${data.status}): ${data.message}`);
         } else if (data.type === 'AUTH_RESPONSE') {
-          addLog(`Auth Response: ${data.success ? 'Authenticated' : 'Failed'}`);
+          if (data.success) {
+            setAuthenticated(true);
+            addLog('WebSocket Client Authenticated Successfully.');
+          } else {
+            setAuthenticated(false);
+            setLoginError('Session expired. Please log in again.');
+            sessionStorage.removeItem('poultry_dashboard_token');
+            addLog(`WebSocket Auth Failed: ${data.message}`);
+          }
         }
       } catch (err) {
         console.error(err);
@@ -60,30 +122,33 @@ export default function CurtainControl() {
     };
 
     ws.onerror = (err) => {
-      addLog('WebSocket Error');
+      addLog('WebSocket Connection Error');
       setConnected(false);
     };
 
     ws.onclose = () => {
       setConnected(false);
       setDeviceOnline(false);
-      addLog('WebSocket disconnected. Retrying in 5 seconds...');
-      setTimeout(connectWebSocket, 5000);
+      addLog('WebSocket disconnected.');
     };
 
     wsRef.current = ws;
   };
 
   useEffect(() => {
-    connectWebSocket();
+    const savedToken = sessionStorage.getItem('poultry_dashboard_token');
+    if (savedToken) {
+      setClientToken(savedToken);
+      connectWebSocket(savedToken);
+    }
     return () => {
       if (wsRef.current) wsRef.current.close();
     };
   }, []);
 
   const sendCommand = (type, payload = {}) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-      alert('WebSocket is not connected');
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !authenticated) {
+      alert('WebSocket is not authenticated or connected.');
       return;
     }
     const msg = { type, deviceId: 'POULTRY_001', commandId: `cmd_${Date.now()}`, ...payload };
@@ -100,7 +165,7 @@ export default function CurtainControl() {
   };
 
   const handleHoming = () => {
-    if (confirm('Start physical limit homing cycle? Motor will close curtain until closed limit switch is triggered.')) {
+    if (confirm('Start physical limit homing cycle? Motor will close curtain until bottom limit switch is triggered.')) {
       sendCommand('START_HOMING');
     }
   };
@@ -109,13 +174,62 @@ export default function CurtainControl() {
     sendCommand('CLEAR_FAULT');
   };
 
+  // Render Login Card if not authenticated
+  if (!authenticated) {
+    return (
+      <div className="max-w-md mx-auto my-12 p-6 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl space-y-6">
+        <div className="text-center">
+          <h2 className="text-2xl font-bold text-emerald-400">Poultry Farm Dashboard Login</h2>
+          <p className="text-sm text-slate-400 mt-1">Enter dashboard password to control house curtains</p>
+        </div>
+
+        <form onSubmit={handleLogin} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">Backend Server Host:</label>
+            <input
+              type="text"
+              value={wsHost}
+              onChange={(e) => setWsHost(e.target.value)}
+              className="w-full p-2 bg-slate-900 border border-slate-700 rounded text-slate-200 text-sm font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">Dashboard Password:</label>
+            <input
+              type="password"
+              value={passwordInput}
+              onChange={(e) => setPasswordInput(e.target.value)}
+              placeholder="Enter password"
+              className="w-full p-2 bg-slate-900 border border-slate-700 rounded text-slate-200 text-sm"
+            />
+          </div>
+
+          {loginError && (
+            <div className="bg-red-950/80 border border-red-700 text-red-300 text-xs p-3 rounded">
+              {loginError}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loggingIn}
+            className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 text-white font-bold py-2.5 rounded transition shadow-lg"
+          >
+            {loggingIn ? 'Authenticating...' : 'Log In to Dashboard'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-4xl mx-auto p-4 space-y-6">
       {/* Top Header Card */}
       <div className="bg-slate-800 border border-slate-700 rounded-xl p-6 shadow-xl flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold text-emerald-400">Poultry Farm Curtain Controller</h1>
-          <p className="text-sm text-slate-400">Device Identity: <span className="font-mono text-slate-200">POULTRY_001</span></p>
+          <p className="text-sm text-slate-400">Device ID: <span className="font-mono text-slate-200">POULTRY_001</span> | Network: <span className="font-mono text-slate-200">{deviceState.wifiSsid} ({deviceState.ipAddress})</span></p>
         </div>
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
@@ -126,6 +240,12 @@ export default function CurtainControl() {
             <span className={`w-3 h-3 rounded-full ${deviceOnline ? 'bg-blue-500 animate-pulse' : 'bg-amber-500'}`}></span>
             <span className="text-xs font-semibold uppercase tracking-wider">{deviceOnline ? 'NodeMCU Active' : 'NodeMCU Offline'}</span>
           </div>
+          <button
+            onClick={handleLogout}
+            className="ml-2 text-xs bg-slate-700 hover:bg-slate-600 text-slate-300 py-1.5 px-3 rounded transition"
+          >
+            Logout
+          </button>
         </div>
       </div>
 
@@ -184,7 +304,7 @@ export default function CurtainControl() {
         </div>
       </div>
 
-      {/* Fault Warning Banner if Active */}
+      {/* Fault Warning Banner */}
       {deviceState.fault && (
         <div className="bg-red-950/80 border border-red-600 rounded-xl p-4 text-red-200 flex justify-between items-center">
           <div>
@@ -238,7 +358,7 @@ export default function CurtainControl() {
         <div className="flex flex-col md:flex-row gap-4 pt-4 border-t border-slate-700">
           <button
             onClick={handleSetPosition}
-            disabled={!connected || !deviceOnline || deviceState.fault}
+            disabled={!connected || !deviceOnline || deviceState.fault || !deviceState.calibrated}
             className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-500 text-white font-bold py-3 px-6 rounded-lg shadow-lg transition"
           >
             Apply Position Target
@@ -252,9 +372,9 @@ export default function CurtainControl() {
         </div>
       </div>
 
-      {/* Real-time Telemetry Activity Log */}
+      {/* Real-time Console */}
       <div className="bg-slate-800 border border-slate-700 rounded-xl p-5 shadow-xl">
-        <h4 className="text-sm font-semibold text-slate-300 mb-3">Live Telemetry & Activity Console</h4>
+        <h4 className="text-sm font-semibold text-slate-300 mb-3">Live Telemetry Console</h4>
         <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 font-mono text-xs text-emerald-400 h-40 overflow-y-auto space-y-1">
           {logs.map((log, idx) => (
             <div key={idx}>{log}</div>

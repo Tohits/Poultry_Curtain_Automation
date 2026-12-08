@@ -21,7 +21,7 @@
 // 3. WI-FI & WEBSOCKET DEFAULT SERVER CONFIG (WSS)
 // ==========================================
 #define WIFI_RECONNECT_MS   10000               // Wi-Fi reconnection retry interval (ms)
-#define DEFAULT_WS_HOST "poultry-curtain-automation.onrender.com"
+#define DEFAULT_WS_HOST     "YOUR-RENDER-BACKEND.onrender.com"
 #define WS_PORT             443
 #define WS_PATH             "/ws"
 #define WS_USE_SSL          true
