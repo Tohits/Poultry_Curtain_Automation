@@ -131,6 +131,32 @@ app.get('/api/token/generate-client-token', (req, res) => {
     expiresIn: '8h'
   });
 });
+// Dashboard login: exchange password for a temporary token
+app.post('/api/dashboard-login', (req, res) => {
+  const { password } = req.body;
+
+  if (
+    !process.env.DASHBOARD_PASSWORD ||
+    password !== process.env.DASHBOARD_PASSWORD
+  ) {
+    return res.status(401).json({
+      success: false,
+      message: 'Incorrect dashboard password'
+    });
+  }
+
+  const token = jwt.sign(
+    { role: 'client', clientId: 'POULTRY_DASHBOARD' },
+    JWT_SECRET,
+    { expiresIn: '8h' }
+  );
+
+  res.json({
+    success: true,
+    token,
+    expiresIn: '8h'
+  });
+});
 // ==========================================
 // WEBSOCKET GATEWAY & ROUTING
 // ==========================================
