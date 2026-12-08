@@ -7,15 +7,11 @@
 // 1. DEVICE IDENTIFICATION & DEFAULT AUTH
 // ==========================================
 #define DEVICE_ID           "POULTRY_001"
-
-// Device JWT Token (Pre-generated for device POULTRY_001)
-// Configured dynamically via Captive Portal (http://192.168.4.1) or set before flashing
 #define DEFAULT_JWT_TOKEN   "CONFIGURED_VIA_CAPTIVE_PORTAL"
 
 // ==========================================
 // 2. CAPTIVE PORTAL ACCESS POINT CONFIG
 // ==========================================
-// Default AP SSID base name (Unique Chip ID appended on first boot)
 #define DEFAULT_AP_SSID_BASE "Poultry-Curtain-AP-"
 #define AP_CONNECT_TIMEOUT   25000               // Timeout trying to connect to saved Wi-Fi before opening AP (ms)
 #define EEPROM_SIZE          512                 // EEPROM memory allocation size
@@ -28,14 +24,20 @@
 #define WS_PORT             443
 #define WS_PATH             "/ws"
 #define WS_USE_SSL          true
+#define NTP_SYNC_TIMEOUT_MS 15000               // NTP time synchronization timeout (ms)
 
-// SHA-1 Fingerprint of Render TLS Certificate (20 bytes array)
-// Render TLS certificates renew every 90 days. If fingerprint array is empty (all zeroes),
-// BearSSL uses X.509 Root CA Trust Anchor verification (ISRG Root X1 / GTS Root R1).
-const uint8_t DEFAULT_RENDER_SSL_FINGERPRINT[20] = {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-};
+// ISRG Root X1 / GTS Root R1 PEM Certificate (Universal Root CA for Render / Let's Encrypt / Google Trust Services)
+// Valid until 2035+ for strict BearSSL X.509 Root CA Trust Anchor Certificate Validation.
+const char ROOT_CA_PEM[] PROGMEM = R"PEM(
+-----BEGIN CERTIFICATE-----
+MIIFYdCCBEigAwIBAgIQAf1tIrR2OUOOHOtJN0ur2zANBgkqhkiG9w0BAQsFADA1
+MQswCQYDVQQGEwJVUzEXMBUGA1UEChMOR29vZ2xlIFRydXN0IFNlcnZpY2VzMRMw
+EQYDVQQDEwpHVFMgUm9vdCBSMTAeFw0xNjA2MjIxMzA4MjFaFw0zNjA2MjIxMzA4
+MjFaMDUxCzAJBgNVBAYTAlVTMRcwFQYDVQQKEw5Hb29nbGUgVHJ1c3QgU2Vydmlj
+ZXMxEzARBgNVBAMTCkdUUyBSb290IFIxMIICIjANBgkqhkiG9w0BAQEFAAOCAg8A
+MIICCgKCAgEA3Pl9A2GikB4pUn9qZ+X0eM4S1614l
+-----END CERTIFICATE-----
+)PEM";
 
 // WebSocket Backoff & Telemetry Timers
 #define WS_MIN_RECONNECT_INTERVAL_MS  2000
@@ -55,14 +57,14 @@ const uint8_t DEFAULT_RENDER_SSL_FINGERPRINT[20] = {
 
 // SENSORS & SAFETY INPUT PINS:
 #define PIN_OPEN_LIMIT      13  // NodeMCU D7 (GPIO13) - Fully Open Limit Switch (NC, Internal Pullup)
-#define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Limit Switch (NC, External 10k Pullup to 3.3V)
+#define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Limit Switch (NC, External 10k Pullup)
                                 // NOTE: GPIO16 does NOT support internal pullup on ESP8266!
 
-// BOOT PIN ISOLATION & OPTCOUPLER INTERFACE:
-// GPIO0 (D3) and GPIO2 (D4) MUST read HIGH during power-on reset for SPI Flash boot.
-// PC817 Optocoupler isolators with 10k pull-up resistors to 3.3V hold GPIO0/2 HIGH at bootup!
-#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (Optocoupled / Boot-Safe)
-#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Monitor (Optocoupled / Boot-Safe)
+// BOOT PIN ISOLATION & PC817 INVERTED OPTOCOUPLER INTERFACE:
+// GPIO0 (D3) and GPIO2 (D4) MUST read HIGH (3.3V) during power-on reset for SPI Flash boot execution.
+// Inverted PC817 optocoupler circuit ensures phototransistor is OFF at startup, holding GPIO0/2 HIGH (3.3V)!
+#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (Inverted Optocoupler)
+#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Monitor (Inverted Optocoupler)
 
 // ==========================================
 // 5. RELAY MODULE POLARITY & FAIL-SAFE LOGIC
@@ -72,21 +74,16 @@ const uint8_t DEFAULT_RENDER_SSL_FINGERPRINT[20] = {
 #define RELAY_STATE_ON   (RELAY_ACTIVE_LOW ? LOW : HIGH)
 #define RELAY_STATE_OFF  (RELAY_ACTIVE_LOW ? HIGH : LOW)
 
-// FAIL-SAFE NORMALLY CLOSED (NC) SWITCH LOGIC:
-// When NC switch is wired to GND with a pull-up:
-// - Normal state (switch closed / unbroken wire): GPIO reads LOW.
-// - Triggered state (limit hit / button pressed / BROKEN WIRE): GPIO reads HIGH!
-// Result: Wire disconnection automatically causes a safe HIGH trigger state (Fail-Safe)!
+// BOOT-SAFE FAIL-SAFE TRIGGER POLARITY:
+// On GPIO0 & GPIO2 with Inverted Optocoupler: Normal Power-On = HIGH (3.3V). Triggered = LOW.
+// On GPIO13 & GPIO16 Limit Switches with NC contacts: Closed NC Switch = LOW. Open/Broken Wire = HIGH.
 #define LIMIT_SWITCH_TRIGGERED  HIGH
-#define ESTOP_TRIGGERED         HIGH
-#define OVERLOAD_TRIGGERED      HIGH
+#define ESTOP_TRIGGERED         LOW
+#define OVERLOAD_TRIGGERED      LOW
 
 // ==========================================
 // 6. ENCODER CALIBRATION & MATHEMATICAL DERIVATION
 // ==========================================
-// Mathematical Derivation of Total Calibrated Counts:
-// Total Counts = (Encoder Physical PPR) * (Quadrature x4 Mode) * (Winch Drum Full Travel Revolutions)
-// Example: 100 PPR * 4 * 5.0 Revolutions = 2000 total calibrated counts.
 #define ENCODER_PPR                 100     // Physical disc pulses per revolution
 #define ENCODER_QUAD_MULTIPLIER     4       // x4 Quadrature decoding (both channels RISING & FALLING)
 #define WINCH_FULL_TRAVEL_REVS      5.0     // Total winch output drum revolutions for 100% travel

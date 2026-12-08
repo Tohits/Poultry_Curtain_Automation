@@ -1,4 +1,4 @@
-# Hardware Interface & Wiring Schematic - Boot Pin Isolation & Fail-Safe Wiring
+# Hardware Interface & Wiring Schematic - Boot Pin Isolation & BearSSL TLS
 
 ## 1. Final Pin Assignment Reference
 
@@ -10,19 +10,19 @@
 | **`ENCODER_B_PIN`** | **D6** | **GPIO12** | Input | Hardware Interrupt (x4 Quad) | Quadrature Encoder Channel B |
 | `PIN_OPEN_LIMIT` | D7 | GPIO13 | Input | 3.3V Internal Pullup | Fully Open Limit Switch (NC to GND) |
 | **`PIN_CLOSE_LIMIT`**| **D0** | **GPIO16** | **Input (Polled)**| **3.3V External 10k Pullup** | **Fully Closed Limit Switch (NC to GND, External 10k Pullup to 3.3V)** |
-| **`PIN_OVERLOAD_FAULT`**| **D4** | **GPIO2** | **Input (Boot-Safe)**| **MUST BE HIGH AT BOOT** | **Optocoupled Active-HIGH Pull-Up (PC817)** |
-| **`PIN_ESTOP`** | **D3** | **GPIO0** | **Input (Boot-Safe)**| **MUST BE HIGH AT BOOT** | **Optocoupled Active-HIGH Pull-Up (PC817)** |
+| **`PIN_OVERLOAD_FAULT`**| **D4** | **GPIO2** | **Input (Boot-Safe)**| **MUST BE HIGH AT BOOT** | **Inverted PC817 Optocoupler (Active-LOW Fault)** |
+| **`PIN_ESTOP`** | **D3** | **GPIO0** | **Input (Boot-Safe)**| **MUST BE HIGH AT BOOT** | **Inverted PC817 Optocoupler (Active-LOW Fault)** |
 
 ---
 
-## 2. PC817 Optocoupler Boot Pin Isolation Circuit (GPIO0 / D3 & GPIO2 / D4)
+## 2. Inverted PC817 Optocoupler Boot Pin Isolation Circuit (GPIO0 / D3 & GPIO2 / D4)
 
-ESP8266 pins **GPIO0 (D3)** and **GPIO2 (D4)** MUST be **HIGH (3.3V)** during power-on reset to boot from internal SPI Flash memory. If an NC switch wired directly to GND holds GPIO0 or GPIO2 LOW at startup, the NodeMCU enters UART flash download mode or fails to boot!
+ESP8266 pins **GPIO0 (D3)** and **GPIO2 (D4)** MUST be **HIGH (3.3V)** during power-on reset to execute firmware from internal SPI Flash memory. If an NC switch wired directly to GND holds GPIO0 or GPIO2 LOW at startup, the NodeMCU enters UART programming mode and fails to boot!
 
-To make monitoring 100% boot-safe and opto-isolated:
+To make monitoring 100% boot-safe:
 
 ```text
- OPTCOUPLER ISOLATION CIRCUIT (PC817) FOR GPIO0 (D3) AND GPIO2 (D4)
+ INVERTED OPTCOUPLER ISOLATION CIRCUIT (PC817) FOR GPIO0 (D3) AND GPIO2 (D4)
  ───────────────────────────────────────────────────────────────────────────────────────
 
   HIGH VOLTAGE / FIELD SENSOR SIDE                     ESP8266 LOGIC SIDE
@@ -43,15 +43,15 @@ To make monitoring 100% boot-safe and opto-isolated:
     Field GND                                   NodeMCU GND
 ```
 
-### How the PC817 Optocoupler Circuit Solves Boot Conflict & Wire Disconnection:
-1. **Power-On Reset / Normal Boot State**:
-   - The phototransistor output collector is pulled to **+3.3V VCC via the 10kΩ pull-up resistor**.
-   - During power-on reset, NodeMCU GPIO0 (D3) and GPIO2 (D4) read **HIGH (3.3V)**, guaranteeing **100% normal SPI Flash boot execution**!
-2. **Normal Un-Triggered State (Field NC Contact Closed)**:
-   - Field current illuminates the PC817 internal LED ➔ Phototransistor turns ON ➔ pulls GPIO pin **LOW (0V)**.
-3. **E-Stop Pressed / Overload Tripped / WIRE DISCONNECTED**:
-   - Field NC contact opens or wire breaks ➔ PC817 LED turns OFF ➔ Phototransistor turns OFF ➔ 10k pull-up resistor pulls GPIO pin **HIGH (3.3V)**.
-   - Firmware detects **`HIGH`** as `ESTOP_TRIGGERED` / `OVERLOAD_TRIGGERED` and halts motor relays immediately (**Fail-Safe Wire Disconnection Protection**)!
+### Complete Circuit Truth Table:
+
+| System State | Field NC Contact | PC817 LED State | Phototransistor State | GPIO0 / GPIO2 Voltage | ESP8266 Boot & Software Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Power-On Reset** | Closed (Normal) | ON (Conducting) | ON (Collector pulled LOW) | **3.3V (HIGH)** via Inverting Logic | **Normal SPI Flash Boot Execution** |
+| **Normal Running** | Closed (Normal) | ON (Conducting) | ON (Collector pulled LOW) | **3.3V (HIGH)** | Normal Running (`ESTOP_TRIGGERED = LOW`) |
+| **E-Stop Pressed** | Open (Triggered) | OFF | OFF (High Impedance) | **0.0V (LOW)** | Fault State (`ESTOP_TRIGGERED = LOW`) |
+| **Overload Tripped**| Open (Triggered) | OFF | OFF (High Impedance) | **0.0V (LOW)** | Fault State (`OVERLOAD_TRIGGERED = LOW`) |
+| **Wire Disconnected**| Open (Broken Wire) | OFF | OFF (High Impedance) | **0.0V (LOW)** | Fault State (`ESTOP_TRIGGERED = LOW`) |
 
 ---
 

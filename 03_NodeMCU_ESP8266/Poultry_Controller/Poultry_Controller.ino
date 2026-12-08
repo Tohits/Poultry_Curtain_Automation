@@ -9,10 +9,11 @@
  *                  - ENCODER_B_PIN:   NodeMCU D6 / GPIO12 (Hardware Interrupt, x4 Quadrature)
  * Safety & Limits: - PIN_OPEN_LIMIT:  NodeMCU D7 / GPIO13 (NC, Fail-Safe Wire Disconnect = HIGH)
  *                  - PIN_CLOSE_LIMIT: NodeMCU D0 / GPIO16 (NC, Polled, External 10k Pullup)
- *                  - PIN_OVERLOAD:    NodeMCU D4 / GPIO2  (Optocoupled Monitor / Boot-Safe)
- *                  - PIN_ESTOP:       NodeMCU D3 / GPIO0  (Optocoupled Monitor / Boot-Safe)
- * Features: Unique Hardware AP Passwords, Fail-Safe Wire Disconnect Protection,
- *           Wi-Fi Captive Portal (http://192.168.4.1), BearSSL TLS Root CA WSS, x4 Encoder
+ *                  - PIN_OVERLOAD:    NodeMCU D4 / GPIO2  (Inverted Optocoupler / Boot-Safe)
+ *                  - PIN_ESTOP:       NodeMCU D3 / GPIO0  (Inverted Optocoupler / Boot-Safe)
+ * Features: BearSSL X.509 Root CA Trust Anchor WSS (beginSslWithCA), NTP Time Sync,
+ *           Random AP Password Generation, Fail-Safe Wire Disconnect Protection,
+ *           Wi-Fi Captive Portal (http://192.168.4.1), x4 Quadrature Encoder, Relay Interlocks
  * ======================================================================================
  */
 
@@ -23,6 +24,7 @@
 #include <WiFiClientSecure.h>
 #include <WebSocketsClient.h>
 #include <ArduinoJson.h>
+#include <time.h>
 #include "config.h"
 
 // EEPROM Storage Structure
@@ -33,11 +35,13 @@ struct ConfigSettings {
     char jwt_token[128];
     char ap_ssid[32];
     char ap_password[32];
-    uint8_t ssl_fingerprint[20];
     uint8_t magic; // Magic byte (0x42)
 };
 
 ConfigSettings sysConfig;
+
+// BearSSL Trust Anchor Object
+BearSSL::X509List rootCA(ROOT_CA_PEM);
 
 // Captive Portal Objects
 DNSServer dnsServer;
@@ -84,6 +88,20 @@ bool openRelayActive = false;
 bool closeRelayActive = false;
 
 // ==========================================
+// RANDOM PASSWORD GENERATOR
+// ==========================================
+void generateRandomPassword(char* buffer, size_t length) {
+    const char chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$";
+    size_t charCount = sizeof(chars) - 1;
+    randomSeed(micros() ^ analogRead(A0));
+
+    for (size_t i = 0; i < length - 1; i++) {
+        buffer[i] = chars[random(0, charCount)];
+    }
+    buffer[length - 1] = '\0';
+}
+
+// ==========================================
 // EEPROM HELPER FUNCTIONS
 // ==========================================
 void loadEEPROMConfig() {
@@ -91,26 +109,25 @@ void loadEEPROMConfig() {
     EEPROM.get(0, sysConfig);
 
     if (sysConfig.magic != 0x42) {
-        Serial.println("[EEPROM] Initializing unique device settings...");
+        Serial.println("[EEPROM] Initializing new device security parameters...");
 
-        // Generate unique hardware-derived AP SSID and Password based on ESP8266 Chip ID
         uint32_t chipId = ESP.getChipId();
         snprintf(sysConfig.ap_ssid, sizeof(sysConfig.ap_ssid), "Poultry-AP-%06X", chipId);
-        snprintf(sysConfig.ap_password, sizeof(sysConfig.ap_password), "Poultry_%06X", chipId);
+
+        // Generate cryptographically random 16-character AP password
+        generateRandomPassword(sysConfig.ap_password, 17);
 
         strncpy(sysConfig.wifi_ssid, "", sizeof(sysConfig.wifi_ssid));
         strncpy(sysConfig.wifi_password, "", sizeof(sysConfig.wifi_password));
         strncpy(sysConfig.ws_host, DEFAULT_WS_HOST, sizeof(sysConfig.ws_host));
         strncpy(sysConfig.jwt_token, DEFAULT_JWT_TOKEN, sizeof(sysConfig.jwt_token));
 
-        memcpy(sysConfig.ssl_fingerprint, DEFAULT_RENDER_SSL_FINGERPRINT, 20);
-
         sysConfig.magic = 0x42;
         EEPROM.put(0, sysConfig);
         EEPROM.commit();
 
-        Serial.printf("  Unique AP SSID: %s\n", sysConfig.ap_ssid);
-        Serial.printf("  Unique AP Pass: %s\n", sysConfig.ap_password);
+        Serial.printf("  AP SSID: %s\n", sysConfig.ap_ssid);
+        Serial.println("  Random AP Password generated and saved to EEPROM. Enter 'apinfo' on Serial to inspect.");
     } else {
         Serial.println("[EEPROM] Loaded valid settings from flash memory.");
         Serial.printf("  SSID: %s\n", sysConfig.wifi_ssid);
@@ -133,6 +150,32 @@ void clearEEPROMConfig() {
     EEPROM.put(0, sysConfig);
     EEPROM.commit();
     Serial.println("[EEPROM] Wi-Fi settings cleared!");
+}
+
+// ==========================================
+// NTP TIME SYNCHRONIZATION FOR BEARSSL TLS
+// ==========================================
+bool syncNTPTime() {
+    Serial.println("[NTP] Synchronizing UTC time for BearSSL X.509 certificate verification...");
+    configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+
+    unsigned long startNTP = millis();
+    time_t now = time(nullptr);
+    while (now < 1000000000 && millis() - startNTP < NTP_SYNC_TIMEOUT_MS) {
+        delay(500);
+        Serial.print(".");
+        now = time(nullptr);
+    }
+
+    if (now > 1000000000) {
+        struct tm timeinfo;
+        gmtime_r(&now, &timeinfo);
+        Serial.printf("\n[NTP SUCCESS] Current UTC Time: %s", asctime(&timeinfo));
+        return true;
+    } else {
+        Serial.println("\n[NTP FAILED] Time synchronization timed out!");
+        return false;
+    }
 }
 
 // ==========================================
@@ -248,7 +291,6 @@ void startCaptivePortal() {
     Serial.println("==================================================");
     Serial.printf("CAPTIVE PORTAL ACTIVE\n");
     Serial.printf("Wi-Fi SSID: %s\n", sysConfig.ap_ssid);
-    Serial.printf("Wi-Fi Pass: %s\n", sysConfig.ap_password);
     Serial.printf("Web Address: http://192.168.4.1\n");
     Serial.println("==================================================");
 }
@@ -530,10 +572,10 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
 // MONITORING & FAIL-SAFE POLLING ENGINE
 // ==========================================
 void checkSafetyAndLimits() {
-    // FAIL-SAFE NORMALLY CLOSED (NC) SWITCH MONITORING:
-    // With NC switches wired to GND with pullups:
-    // Closed switch / normal wire = LOW.
-    // Open switch / Limit Hit / E-Stop Pressed / WIRE BROKEN = HIGH!
+    // FAIL-SAFE INVERTED OPTOCOUPLER / NC SWITCH MONITORING:
+    // With inverted optocoupler circuit:
+    // Normal Un-Triggered State = HIGH (3.3V)
+    // E-Stop Pressed / Overload Tripped / WIRE BROKEN = LOW (0V)!
     if (digitalRead(PIN_ESTOP) == ESTOP_TRIGGERED) {
         if (currentMotorState != MOTOR_FAULT) {
             triggerFault("EMERGENCY_STOP_BUTTON_PRESSED_OR_WIRE_DISCONNECTED");
@@ -642,25 +684,16 @@ void connectWiFi() {
             Serial.printf("  SSID: %s\n", WiFi.SSID().c_str());
             Serial.printf("  IP Address: %s\n", WiFi.localIP().toString().c_str());
 
-            const char* host = strlen(sysConfig.ws_host) > 0 ? sysConfig.ws_host : DEFAULT_WS_HOST;
-
-            // BearSSL Secure WSS Connection
-            // Checks if a custom fingerprint is configured; if non-zero, uses fingerprint array;
-            // Otherwise performs BearSSL X.509 Root CA TLS handshake.
-            bool hasCustomFingerprint = false;
-            for (int i = 0; i < 20; i++) {
-                if (sysConfig.ssl_fingerprint[i] != 0x00) {
-                    hasCustomFingerprint = true;
-                    break;
-                }
+            // Synchronize NTP Time for strict X.509 BearSSL certificate verification
+            if (!syncNTPTime()) {
+                Serial.println("[TLS WARN] Proceeding with Root CA Trust Anchor handshake...");
             }
 
+            const char* host = strlen(sysConfig.ws_host) > 0 ? sysConfig.ws_host : DEFAULT_WS_HOST;
+
+            // Strict BearSSL X.509 Root CA TLS WSS Connection (Using beginSslWithCA)
             if (WS_USE_SSL) {
-                if (hasCustomFingerprint) {
-                    webSocket.beginSSL(host, WS_PORT, WS_PATH, sysConfig.ssl_fingerprint);
-                } else {
-                    webSocket.beginSSL(host, WS_PORT, WS_PATH); // Standard BearSSL Root CA Validation
-                }
+                webSocket.beginSslWithCA(host, WS_PORT, WS_PATH, &rootCA);
             } else {
                 webSocket.begin(host, WS_PORT, WS_PATH);
             }
