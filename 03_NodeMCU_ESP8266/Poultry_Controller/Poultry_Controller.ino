@@ -9,10 +9,10 @@
  *                  - ENCODER_B_PIN:   NodeMCU D6 / GPIO12 (Hardware Interrupt, x4 Quadrature)
  * Safety & Limits: - PIN_OPEN_LIMIT:  NodeMCU D7 / GPIO13 (NC, Fail-Safe Wire Disconnect = HIGH)
  *                  - PIN_CLOSE_LIMIT: NodeMCU D0 / GPIO16 (NC, Polled, External 10k Pullup)
- *                  - PIN_OVERLOAD:    NodeMCU D4 / GPIO2  (Optocoupled Monitor)
+ *                  - PIN_OVERLOAD:    NodeMCU D4 / GPIO2  (Optocoupled Monitor / Boot-Safe)
  *                  - PIN_ESTOP:       NodeMCU D3 / GPIO0  (Optocoupled Monitor / Boot-Safe)
- * Features: Fail-Safe Wire Disconnect Protection, Wi-Fi Captive Portal, EEPROM Storage,
- *           BearSSL TLS WSS Gateway, x4 Quadrature Encoder, Interlocked Relay Drivers
+ * Features: Fail-Safe Wire Disconnect Protection, Wi-Fi Captive Portal (http://192.168.4.1),
+ *           EEPROM Storage, BearSSL TLS WSS Gateway, x4 Quadrature Encoder, Interlocked Relays
  * ======================================================================================
  */
 
@@ -611,7 +611,7 @@ void connectWiFi() {
 
             // BearSSL Secure WSS Connection
             if (WS_USE_SSL) {
-                webSocket.beginSSL(host, WS_PORT, WS_PATH, RENDER_SSL_FINGERPRINT);
+                webSocket.beginSSL(host, WS_PORT, WS_PATH, DEFAULT_RENDER_SSL_FINGERPRINT);
             } else {
                 webSocket.begin(host, WS_PORT, WS_PATH);
             }
@@ -650,6 +650,22 @@ void setup() {
     pinMode(PIN_CLOSE_LIMIT, INPUT); // Requires external 10k pullup to 3.3V
     pinMode(PIN_OVERLOAD_FAULT, INPUT_PULLUP);
     pinMode(PIN_ESTOP, INPUT_PULLUP);
+
+    // Boot Reset Trigger: Check if Flash Button (D3 / GPIO0) is held for 3 seconds on boot
+    if (digitalRead(PIN_ESTOP) == LOW) {
+        Serial.println("[BOOT CHECK] Flash button detected pressed. Checking for 3s EEPROM reset hold...");
+        unsigned long holdStart = millis();
+        while (digitalRead(PIN_ESTOP) == LOW && millis() - holdStart < 3000) {
+            delay(100);
+            Serial.print(".");
+        }
+        if (millis() - holdStart >= 3000) {
+            Serial.println("\n[RESET TRIGGER] Flash button held for 3 seconds! Clearing EEPROM Wi-Fi credentials...");
+            clearEEPROMConfig();
+            startCaptivePortal();
+            return;
+        }
+    }
 
     attachInterrupt(digitalPinToInterrupt(ENCODER_A_PIN), handleEncoderISR, CHANGE);
     attachInterrupt(digitalPinToInterrupt(ENCODER_B_PIN), handleEncoderISR, CHANGE);

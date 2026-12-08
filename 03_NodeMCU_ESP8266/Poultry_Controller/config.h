@@ -9,30 +9,29 @@
 #define DEVICE_ID           "POULTRY_001"
 
 // Device JWT Token (Pre-generated for device POULTRY_001 signed by backend secret)
-// Note: Can be set here before flashing OR configured via Wi-Fi Captive Portal (http://192.168.4.1)
-#define DEFAULT_JWT_TOKEN   "YOUR_DEVICE_SPECIFIC_JWT_TOKEN"
+// Note: Configured dynamically via phone Wi-Fi Captive Portal (http://192.168.4.1)
+#define DEFAULT_JWT_TOKEN   "CONFIGURED_VIA_CAPTIVE_PORTAL"
 
 // ==========================================
 // 2. CAPTIVE PORTAL ACCESS POINT CONFIG
 // ==========================================
 #define AP_SSID             "Poultry-Curtain-AP"
-#define AP_PASSWORD         "12345678"          // Minimum 8 characters for WPA2
-#define AP_CONNECT_TIMEOUT  25000               // Timeout trying to connect to saved Wi-Fi before opening AP (ms)
-#define EEPROM_SIZE         512                 // EEPROM memory allocation size
+#define AP_PASSWORD         "PoultrySec2025!"    // Secure 15-character WPA2 setup password
+#define AP_CONNECT_TIMEOUT  25000                // Timeout trying to connect to saved Wi-Fi before opening AP (ms)
+#define EEPROM_SIZE         512                  // EEPROM memory allocation size
 
 // ==========================================
 // 3. WI-FI & WEBSOCKET DEFAULT SERVER CONFIG (WSS)
 // ==========================================
-#define WIFI_RECONNECT_MS   10000               // Wi-Fi reconnection retry interval (ms)
+#define WIFI_RECONNECT_MS   10000                // Wi-Fi reconnection retry interval (ms)
 #define DEFAULT_WS_HOST     "poultry-curtain-automation.onrender.com"
 #define WS_PORT             443
 #define WS_PATH             "/ws"
 #define WS_USE_SSL          true
 
-// SHA-1 Fingerprint of Render TLS Certificate (20 bytes array)
-// Note: Render uses Google Trust Services / Let's Encrypt certificates.
-// Update fingerprint if using certificate pinning, or rely on BearSSL Root CA handshake.
-const uint8_t RENDER_SSL_FINGERPRINT[20] = {
+// SHA-1 Fingerprint of Render TLS Certificate (20 bytes default array)
+// Can also be updated dynamically via Captive Portal (http://192.168.4.1) or verified via BearSSL Root CA
+const uint8_t DEFAULT_RENDER_SSL_FINGERPRINT[20] = {
     0x8F, 0x1E, 0x2A, 0x3B, 0x4C, 0x5D, 0x6E, 0x7F, 0x80, 0x91,
     0xA2, 0xB3, 0xC4, 0xD5, 0xE6, 0xF7, 0x08, 0x19, 0x2A, 0x3B
 };
@@ -58,9 +57,9 @@ const uint8_t RENDER_SSL_FINGERPRINT[20] = {
 #define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Limit Switch (NC, External 10k Pullup)
                                 // NOTE: GPIO16 does NOT support internal pullup on ESP8266!
 
-// BOOT PIN ISOLATION NOTE:
-// GPIO0 (D3) and GPIO2 (D4) MUST be HIGH during bootup for normal SPI Flash execution.
-// Optocouplers or Active-HIGH pullup monitoring circuits ensure pins are held HIGH at bootup!
+// BOOT PIN ISOLATION & OPTCOUPLED INTERFACE:
+// GPIO0 (D3) and GPIO2 (D4) MUST be HIGH during power-on reset for SPI Flash boot execution.
+// Using optocoupled isolators with pull-up resistors holds GPIO0/2 HIGH during bootup!
 #define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (Optocoupled / Boot-Safe)
 #define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Monitor (Optocoupled / Boot-Safe)
 
