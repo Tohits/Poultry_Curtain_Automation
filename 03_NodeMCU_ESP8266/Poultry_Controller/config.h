@@ -34,21 +34,21 @@
 #define HEARTBEAT_INTERVAL_MS         5000
 
 // ==========================================
-// 4. GPIO PIN ASSIGNMENTS (NodeMCU ESP8266)
+// 4. HARDWARE PIN ASSIGNMENTS (NodeMCU ESP8266)
 // ==========================================
-// TWO SEPARATE SINGLE-CHANNEL RELAY MODULES:
-#define PIN_OPEN_RELAY      5   // NodeMCU D1 (GPIO5) - Control for Contactor KM1 (OPEN)
-#define PIN_CLOSE_RELAY     4   // NodeMCU D2 (GPIO4) - Control for Contactor KM2 (CLOSE)
+// RELAY OUTPUTS (TWO SINGLE-CHANNEL RELAYS):
+#define RELAY_OPEN_PIN      5   // NodeMCU D1 (GPIO5) - Control for Contactor KM1 (OPEN)
+#define RELAY_CLOSE_PIN     4   // NodeMCU D2 (GPIO4) - Control for Contactor KM2 (CLOSE)
 
-// ENCODER INTERRUPT PINS:
-#define PIN_ENCODER_A       14  // NodeMCU D5 (GPIO14) - Encoder Channel A Interrupt
-#define PIN_ENCODER_B       12  // NodeMCU D6 (GPIO12) - Encoder Channel B Interrupt
+// QUADRATURE ROTARY ENCODER INTERRUPT PINS:
+#define ENCODER_A_PIN       14  // NodeMCU D5 (GPIO14) - Encoder Channel A Interrupt
+#define ENCODER_B_PIN       12  // NodeMCU D6 (GPIO12) - Encoder Channel B Interrupt
 
 // SENSORS & SAFETY INPUT PINS:
 #define PIN_OPEN_LIMIT      13  // NodeMCU D7 (GPIO13) - Fully Open Physical Limit Switch (NC)
 #define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Physical Limit Switch (NC)
 #define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Trip Signal
-#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop & AP Trigger Button
+#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Push Button (NC)
 
 // ==========================================
 // 5. RELAY MODULE POLARITY & OPERATION
@@ -63,17 +63,19 @@
 #define OVERLOAD_TRIGGERED      LOW
 
 // ==========================================
-// 6. ENCODER & CALIBRATION PARAMETERS
+// 6. ENCODER SIGNAL CONDITIONING & CALIBRATION
 // ==========================================
+#define ENCODER_PPR         100     // Pulses Per Revolution
 #define ENCODER_MIN_COUNT   0       // Fully Closed (0%)
-#define ENCODER_MAX_COUNT   2000    // Fully Open (100%) - Measured pulses on drum shaft
-#define POSITION_TOLERANCE  10      // Hysteresis window (pulses)
+#define ENCODER_MAX_COUNT   2000    // Fully Open (100%) - Winch output drum shaft count
+#define POSITION_TOLERANCE  10      // Deadband pulse window for relay cutoff
+#define ENCODER_DEBOUNCE_US 5       // Glitch suppression window for noisy optical/mechanical encoders (us)
 
 // ==========================================
 // 7. MOTOR TIMINGS & SAFETY PARAMETERS
 // ==========================================
 #define MOTOR_DEAD_TIME_MS      1000    // Interlock pause duration before direction change (ms)
 #define MAX_MOTOR_RUN_TIME_MS   120000  // Continuous motor operation timeout limit (120s)
-#define ENCODER_STALL_TIMEOUT_MS 3000   // No pulse encoder stall threshold (3s)
+#define ENCODER_STALL_TIMEOUT_MS 3000   // No pulse encoder stall threshold while relay active (3s)
 
 #endif // CONFIG_H

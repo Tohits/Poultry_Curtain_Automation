@@ -23,13 +23,13 @@ Poultry_Curtain_Automation/
 │
 ├── 03_NodeMCU_ESP8266/          # Microcontroller Firmware (Arduino C++)
 │   ├── Poultry_Controller/     # Main Arduino sketch directory
-│   │   ├── Poultry_Controller.ino # Firmware (Captive Portal, Relays, Quadrature ISR, Safety)
-│   │   ├── config.h            # Pin definitions (D1 OPEN, D2 CLOSE), AP config & calibration
-│   │   └── README.md           # Captive portal instructions, board settings & flashing
+│   │   ├── Poultry_Controller.ino # Final Firmware (Quadrature ISR, Relays D1/D2, Captive Portal)
+│   │   ├── config.h            # Final Pin Config (D1 OPEN, D2 CLOSE, D5 ENC A, D6 ENC B)
+│   │   └── README.md           # Flashing & setup instructions
 │   └── libraries/              # Required libraries specification & notes
 │
 ├── 04_Hardware_Design/          # Electrical & Mechanical Engineering Specs
-│   ├── wiring_diagram/         # Electrical schematics for 2 Single-Channel Relays & Contactors
+│   ├── wiring_diagram/         # Electrical schematics & Encoder Signal Conditioning
 │   ├── motor_control/          # 1 HP motor, reversing contactor & overload specs
 │   ├── encoder/                # Rotary encoder mounting & pulse calibration
 │   └── component_list/         # Complete Bill of Materials (BOM)
@@ -51,27 +51,35 @@ Poultry_Curtain_Automation/
 
 ---
 
-## Hardware Configuration Summary
-- **Microcontroller**: NodeMCU ESP8266 (ESP-12E/12F)
-- **Wi-Fi Provisioning**: **Built-in Captive Portal AP (`Poultry-Curtain-AP` / `192.168.4.1`)** with EEPROM storage
-- **Relay Modules**: **Two Separate Single-Channel Relay Modules**
-  - **Relay 1 (OPEN)**: NodeMCU D1 / GPIO5
-  - **Relay 2 (CLOSE)**: NodeMCU D2 / GPIO4
-- **Position Feedback**: Incremental Quadrature Rotary Encoder (D5/D6, 0-2000 count range)
-- **Motor Switching**: Low-Voltage Signal Driving 230V AC Interlocked Reversing Contactor Panel (KM1/KM2)
-- **Cloud Gateway**: Node.js + Express + `ws` WSS server on Render with JWT Device Authentication
-- **User Interface**: Next.js 14 Responsive Web App with real-time WebSocket updates on Vercel
+## Final Hardware Pin Configuration
+- **RELAY_OPEN_PIN**: NodeMCU **D1 / GPIO5**
+- **RELAY_CLOSE_PIN**: NodeMCU **D2 / GPIO4**
+- **ENCODER_A_PIN**: NodeMCU **D5 / GPIO14** (Hardware Interrupt)
+- **ENCODER_B_PIN**: NodeMCU **D6 / GPIO12** (Hardware Interrupt)
+- **PIN_OPEN_LIMIT**: NodeMCU **D7 / GPIO13**
+- **PIN_CLOSE_LIMIT**: NodeMCU **D0 / GPIO16**
+- **PIN_OVERLOAD_FAULT**: NodeMCU **D4 / GPIO2**
+- **PIN_ESTOP**: NodeMCU **D3 / GPIO0**
+
+---
+
+## Encoder & Motor Control Specifications
+1. **Interrupt-Based Quadrature Decoding**: Hardware interrupts on D5 and D6 with `ICACHE_RAM_ATTR`.
+2. **Direction Tracking**: Clockwise (Opening) and Counter-Clockwise (Closing) movement decoding.
+3. **Accurate Pulse Counter**: High-precision pulse count accumulator with software glitch suppression (`5us`).
+4. **Target Calculation**: Target count mapped from the 0–100% mobile web slider.
+5. **Auto Relay Cutoff**: De-energizes both relays (`OFF`/`OFF`) when target pulse count is reached.
+6. **Dual Relay Protection**: Prevents simultaneous activation of D1 and D2 in software and hardware interlocks.
+7. **Boot Safety**: Forces both relays `OFF` during boot and reset.
+8. **Signal Conditioning**: `INPUT_PULLUP` and level shifting guide for 5V NPN / Push-Pull encoders.
 
 ---
 
 ## Development Progress
-- [x] Folder Structure Created on Desktop
-- [x] Built-in Wi-Fi Captive Portal (`192.168.4.1`) & EEPROM Storage Implemented
-- [x] Two Single-Channel Relay Modules Pin & Firmware Logic Implemented
-- [x] Telemetry Update (ESP Status, Wi-Fi Name, IP Address) Added
-- [x] Interlock & Dead-Time (1000ms) Direction Delay Enforced
-- [x] Hardwired Emergency Stop & Safety Shutdown Logic Added
-- [x] Homing Validation Requirement after Reset Implemented
-- [x] Node.js + Express WebSocket Relay Gateway Implemented
-- [x] Next.js Dashboard UI Implemented
-- [x] Wiring & Contactor Schematics Updated
+- [x] Final Hardware Pin Configuration Implemented (`D1`, `D2`, `D5`, `D6`)
+- [x] Quadrature Interrupt Decoding (Clockwise & Counter-Clockwise) Added
+- [x] Encoder Signal Conditioning & Glitch Filtering Configured
+- [x] Target Position Calculation & Relay Auto-Cutoff Verified
+- [x] Dual Relay Simultaneous Activation Prevention Verified
+- [x] Boot Relay OFF Protection Verified
+- [x] Updated `config.h`, `Poultry_Controller.ino`, `wiring_diagram.md`, `PROJECT_README.md`

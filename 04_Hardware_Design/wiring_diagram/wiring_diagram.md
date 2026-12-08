@@ -1,6 +1,21 @@
-# Hardware Interface & Wiring Diagram - Two Single-Channel Relay Modules
+# Hardware Interface & Wiring Diagram - Final Pin Assignments
 
-## Electrical Control System Schematic
+## Final Pin Configuration Reference
+
+| Function Name | NodeMCU Silk | ESP8266 GPIO | Direction | Level / Signal Type | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`RELAY_OPEN_PIN`** | **D1** | **GPIO5** | Output | 3.3V Logic (Active LOW/HIGH) | Single-Channel Relay 1 (Contactor KM1) |
+| **`RELAY_CLOSE_PIN`**| **D2** | **GPIO4** | Output | 3.3V Logic (Active LOW/HIGH) | Single-Channel Relay 2 (Contactor KM2) |
+| **`ENCODER_A_PIN`** | **D5** | **GPIO14** | Input | Hardware Interrupt (Pull-Up) | Quadrature Encoder Channel A |
+| **`ENCODER_B_PIN`** | **D6** | **GPIO12** | Input | Hardware Interrupt (Pull-Up) | Quadrature Encoder Channel B |
+| `PIN_OPEN_LIMIT` | D7 | GPIO13 | Input | 3.3V Pull-Up | Fully Open Physical Limit Switch (NC) |
+| `PIN_CLOSE_LIMIT` | D0 | GPIO16 | Input | 3.3V Pull-Up | Fully Closed Physical Limit Switch (NC) |
+| `PIN_OVERLOAD_FAULT`| D4 | GPIO2 | Input | 3.3V Pull-Up | Motor Thermal Overload Trip Signal |
+| `PIN_ESTOP` | D3 | GPIO0 | Input | 3.3V Pull-Up | Hardwired Emergency Stop Push Button |
+
+---
+
+## Hardware Schematic Overview
 
 ```text
  HIGH VOLTAGE POWER CIRCUIT (230V AC Single Phase)
@@ -39,8 +54,8 @@
  │                             │      │  GND ──► Common Ground        │   │                 │
  │                             │      └───────────────────────────────┘   └─────────────────┘
  │                             │
- │  D5 (GPIO14) ◄──────────────┼────── Encoder Channel A (3.3V Logic)
- │  D6 (GPIO12) ◄──────────────┼────── Encoder Channel B (3.3V Logic)
+ │  D5 (GPIO14) ◄──────────────┼────── Encoder Channel A Signal (3.3V Conditioned)
+ │  D6 (GPIO12) ◄──────────────┼────── Encoder Channel B Signal (3.3V Conditioned)
  │                             │
  │  D7 (GPIO13) ◄──────────────┼────── Fully Open Limit Switch (NC)
  │  D0 (GPIO16) ◄──────────────┼────── Fully Closed Limit Switch (NC)
@@ -52,23 +67,19 @@
 
 ---
 
-## Single-Channel Relay Output Table
+## ⚡ Rotary Encoder Signal Conditioning
 
-| Operation | NodeMCU Pin | Relay 1 (OPEN) | Relay 2 (CLOSE) | Motor Reversing Contactor |
-| :--- | :--- | :--- | :--- | :--- |
-| **Opening** | D1 / GPIO5 | **ON** | **OFF** | KM1 Energized, KM2 De-energized |
-| **Closing** | D2 / GPIO4 | **OFF** | **ON** | KM2 Energized, KM1 De-energized |
-| **Stop** | -- | **OFF** | **OFF** | KM1 & KM2 Both De-energized |
-| **Fault / E-Stop** | -- | **OFF** | **OFF** | KM1 & KM2 Both De-energized |
+The NodeMCU ESP8266 GPIO pins operate on **3.3V logic max (3.6V limit)**. Standard industrial rotary encoders operate on 5V to 24V DC.
 
----
+### Option A: 5V NPN Open-Collector Encoder (Recommended)
+- Connect Encoder VCC to +5V DC.
+- Connect Encoder GND to Common Power Ground.
+- Connect Channel A to `ENCODER_A_PIN` (D5 / GPIO14).
+- Connect Channel B to `ENCODER_B_PIN` (D6 / GPIO12).
+- Enable internal pull-ups (`INPUT_PULLUP` in firmware) or add **4.7kΩ external pull-up resistors** between each channel pin and 3.3V VCC.
 
-## Critical Safety & Interlocking Rules
+### Option B: 5V Push-Pull / Line-Driver Encoder
+- Use a **Logic Level Shifter** (e.g. 74AHCT125 or bi-directional BSS138 level shifter) or a simple **Voltage Divider** (1kΩ / 2kΩ resistors) on Channel A and Channel B to scale 5V pulses down to 3.3V peak.
 
-1. **Low-Voltage Isolation**: The two single-channel relay modules act as low-voltage control switches for the contactor coils (230V AC or 24V DC control transformer). The 1 HP motor current NEVER flows through the NodeMCU or relay board directly.
-2. **Electrical Interlocking (Hardware)**:
-   - Wire the Normally Closed (NC) auxiliary contact of Contactor KM1 in series with the coil of KM2.
-   - Wire the NC auxiliary contact of Contactor KM2 in series with the coil of KM1.
-   - Result: Even if one relay fails in closed position, the opposite contactor CANNOT physically energize.
-3. **Mechanical Interlock Block**: A mechanical interlock slider is installed between KM1 and KM2 to physically block simultaneous plunger movement.
-4. **Physical Emergency Stop**: The E-Stop push button directly cuts AC control voltage to the contactor coils in hardware, independent of software.
+### Software Glitch Suppression
+- Firmware ISR includes a `micros()` software debounce window (`ENCODER_DEBOUNCE_US = 5us`) to filter contact bounce and high-frequency electrical spikes caused by motor starter contactors.

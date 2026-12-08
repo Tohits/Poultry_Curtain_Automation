@@ -3,7 +3,12 @@
  * Smart Poultry Farm Curtain Automation - NodeMCU ESP8266 Firmware
  * Microcontroller: NodeMCU ESP8266 (ESP-12E / ESP-12F)
  * Hardware Driver: TWO SEPARATE SINGLE-CHANNEL RELAY MODULES
- * Features: Wi-Fi Captive Portal Access Point (192.168.4.1) for Easy Setup & EEPROM Storage
+ *                  - RELAY_OPEN_PIN:  NodeMCU D1 / GPIO5
+ *                  - RELAY_CLOSE_PIN: NodeMCU D2 / GPIO4
+ * Rotary Encoder:  - ENCODER_A_PIN:   NodeMCU D5 / GPIO14 (Hardware Interrupt)
+ *                  - ENCODER_B_PIN:   NodeMCU D6 / GPIO12 (Hardware Interrupt)
+ * Features: Quadrature Clockwise/Counter-Clockwise Decoding, Wi-Fi Captive Portal,
+ *           EEPROM Credential Storage, Interlocked Relay Control & Hardware Safety
  * ======================================================================================
  */
 
@@ -24,7 +29,7 @@ struct ConfigSettings {
     char wifi_password[64];
     char ws_host[64];
     char jwt_token[128];
-    uint8_t magic; // Magic byte (0x42) to verify valid EEPROM configuration
+    uint8_t magic; // Magic byte (0x42) verifying valid configuration
 };
 
 ConfigSettings sysConfig;
@@ -50,6 +55,7 @@ WebSocketsClient webSocket;
 MotorState currentMotorState = MOTOR_STOPPED;
 MotorState pendingMotorState = MOTOR_STOPPED;
 
+// Encoder Counter & Position Tracking
 volatile int32_t encoderCount = 0;
 int32_t lastEncoderCount = 0;
 int32_t targetEncoderCount = 0;
@@ -111,7 +117,7 @@ String generatePortalHTML() {
     }
 
     String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'>"
-                  "<title>Poultry Curtain Wi-Fi Setup</title>"
+                  "<title>Poultry Curtain Setup</title>"
                   "<style>"
                   "body{font-family:Arial,sans-serif;background:#0f172a;color:#f8fafc;padding:20px;margin:0;}"
                   ".card{background:#1e293b;border-radius:12px;padding:24px;max-width:400px;margin:auto;box-shadow:0 10px 15px -3px rgba(0,0,0,0.5);}"
@@ -122,14 +128,14 @@ String generatePortalHTML() {
                   "button:hover{background:#059669;}"
                   "</style></head><body>"
                   "<div class='card'>"
-                  "<h2>Poultry Curtain Wi-Fi Setup</h2>"
-                  "<p style='font-size:13px;color:#94a3b8;'>Connect NodeMCU to your farm Wi-Fi network.</p>"
+                  "<h2>Poultry Curtain Setup</h2>"
+                  "<p style='font-size:13px;color:#94a3b8;'>Connect NodeMCU to farm Wi-Fi network.</p>"
                   "<form action='/save' method='POST'>"
                   "<label>Select Farm Wi-Fi Network:</label>"
                   "<select name='ssid'>" + options + "</select>"
                   "<label>Wi-Fi Password:</label>"
                   "<input type='password' name='pass' placeholder='Enter password'>"
-                  "<label>Render WebSocket Host (Domain):</label>"
+                  "<label>Render WebSocket Host:</label>"
                   "<input type='text' name='host' value='" + String(sysConfig.ws_host) + "'>"
                   "<label>Device Token:</label>"
                   "<input type='text' name='token' value='" + String(sysConfig.jwt_token) + "'>"
@@ -157,7 +163,7 @@ void handlePortalSave() {
         saveEEPROMConfig();
 
         String resp = "<!DOCTYPE html><html><body style='background:#0f172a;color:#10b981;font-family:Arial;text-align:center;padding:50px;'>"
-                      "<h2>Configuration Saved!</h2><p style='color:#94a3b8;'>NodeMCU is restarting and connecting to " + reqSsid + "...</p></body></html>";
+                      "<h2>Configuration Saved!</h2><p style='color:#94a3b8;'>NodeMCU is restarting...</p></body></html>";
         server.send(200, "text/html", resp);
         delay(2000);
         ESP.restart();
@@ -176,11 +182,11 @@ void startCaptivePortal() {
     WiFi.softAPConfig(apIP, apIP, netMsk);
 
     dnsServer.setErrorReplyCode(DNSReplyCode::NoError);
-    dnsServer.start(DNS_PORT, "*", apIP); // Redirect all domain queries to Captive Portal
+    dnsServer.start(DNS_PORT, "*", apIP);
 
     server.on("/", handlePortalRoot);
     server.on("/save", HTTP_POST, handlePortalSave);
-    server.onNotFound(handlePortalRoot); // Catch-all for mobile captive portal modals
+    server.onNotFound(handlePortalRoot);
     server.begin();
 
     captivePortalActive = true;
@@ -194,35 +200,51 @@ void startCaptivePortal() {
 }
 
 // ==========================================
-// HARDWARE INTERRUPTS & RELAY LOGIC
+// HARDWARE INTERRUPT & ENCODER DECODING
 // ==========================================
+// Interrupt-based Quadrature Decoding on ENCODER_A_PIN (D5/GPIO14) and ENCODER_B_PIN (D6/GPIO12)
 void ICACHE_RAM_ATTR handleEncoderISR() {
     static uint8_t lastState = 0;
-    uint8_t pinA = digitalRead(PIN_ENCODER_A);
-    uint8_t pinB = digitalRead(PIN_ENCODER_B);
+    static uint32_t lastInterruptTime = 0;
+
+    // Signal Conditioning: Software noise & glitch filtering for optical/mechanical encoders
+    uint32_t now = micros();
+    if (now - lastInterruptTime < ENCODER_DEBOUNCE_US) return;
+    lastInterruptTime = now;
+
+    uint8_t pinA = digitalRead(ENCODER_A_PIN);
+    uint8_t pinB = digitalRead(ENCODER_B_PIN);
     uint8_t currentState = (pinA << 1) | pinB;
 
     if (currentState != lastState) {
+        // Quadrature state transition table:
+        // Clockwise / Opening: 00 -> 01 -> 11 -> 10
+        // Counter-Clockwise / Closing: 00 -> 10 -> 11 -> 01
         if ((lastState == 0b00 && currentState == 0b01) ||
             (lastState == 0b01 && currentState == 0b11) ||
             (lastState == 0b11 && currentState == 0b10) ||
             (lastState == 0b10 && currentState == 0b00)) {
-            encoderCount++;
+            encoderCount++; // Clockwise / Opening
         } else if ((lastState == 0b00 && currentState == 0b10) ||
                    (lastState == 0b10 && currentState == 0b11) ||
                    (lastState == 0b11 && currentState == 0b01) ||
                    (lastState == 0b01 && currentState == 0b00)) {
-            encoderCount--;
+            encoderCount--; // Counter-Clockwise / Closing
         }
         lastState = currentState;
         lastEncoderPulseTime = millis();
     }
 }
 
+// ==========================================
+// RELAY CONTROL & SOFTWARE INTERLOCKS
+// ==========================================
+// REQUIREMENT 7 & 8: Prevent simultaneous activation & maintain safe OFF states
 void setRelayOutputs(bool openOn, bool closeOn) {
+    // CRITICAL REQUIREMENT 7: Prevent simultaneous activation of both relays
     if (openOn && closeOn) {
-        digitalWrite(PIN_OPEN_RELAY, RELAY_STATE_OFF);
-        digitalWrite(PIN_CLOSE_RELAY, RELAY_STATE_OFF);
+        digitalWrite(RELAY_OPEN_PIN, RELAY_STATE_OFF);
+        digitalWrite(RELAY_CLOSE_PIN, RELAY_STATE_OFF);
         openRelayActive = false;
         closeRelayActive = false;
         triggerFault("HARDWARE_INTERLOCK_DUAL_RELAY_PREVENTED");
@@ -232,10 +254,11 @@ void setRelayOutputs(bool openOn, bool closeOn) {
     openRelayActive = openOn;
     closeRelayActive = closeOn;
 
-    digitalWrite(PIN_OPEN_RELAY, openOn ? RELAY_STATE_ON : RELAY_STATE_OFF);
-    digitalWrite(PIN_CLOSE_RELAY, closeOn ? RELAY_STATE_ON : RELAY_STATE_OFF);
+    digitalWrite(RELAY_OPEN_PIN, openOn ? RELAY_STATE_ON : RELAY_STATE_OFF);
+    digitalWrite(RELAY_CLOSE_PIN, closeOn ? RELAY_STATE_ON : RELAY_STATE_OFF);
 }
 
+// REQUIREMENT 6 & 8: Deactivate both relays immediately
 void safeStopMotor() {
     setRelayOutputs(false, false);
     if (currentMotorState != MOTOR_FAULT) {
@@ -245,7 +268,7 @@ void safeStopMotor() {
 }
 
 void triggerFault(String reason) {
-    safeStopMotor();
+    safeStopMotor(); // Force both relays OFF
     currentMotorState = MOTOR_FAULT;
     isFaulted = true;
     faultReason = reason;
@@ -260,17 +283,25 @@ void clearFault() {
     sendStatusUpdate();
 }
 
+// ==========================================
+// POSITION CALCULATION & CONVERSION
+// ==========================================
+// REQUIREMENT 4: Track current winch position
 int calculatePositionPercent(int32_t count) {
     if (count <= ENCODER_MIN_COUNT) return 0;
     if (count >= ENCODER_MAX_COUNT) return 100;
     return (int)(((float)(count - ENCODER_MIN_COUNT) / (float)(ENCODER_MAX_COUNT - ENCODER_MIN_COUNT)) * 100.0);
 }
 
+// REQUIREMENT 5: Calculate target position based on 0-100% slider
 int32_t calculateTargetCount(int percent) {
     percent = constrain(percent, 0, 100);
     return ENCODER_MIN_COUNT + (int32_t)(((float)percent / 100.0) * (float)(ENCODER_MAX_COUNT - ENCODER_MIN_COUNT));
 }
 
+// ==========================================
+// MOTOR DIRECTION CONTROL
+// ==========================================
 void requestMotorMovement(MotorState desiredState) {
     if (isFaulted) return;
     if (!isCalibrated && desiredState != MOTOR_HOMING) return;
@@ -282,6 +313,7 @@ void requestMotorMovement(MotorState desiredState) {
         return;
     }
 
+    // Direction Reversal Protection with Dead-Time
     if ((currentMotorState == MOTOR_OPENING && desiredState == MOTOR_CLOSING) ||
         (currentMotorState == MOTOR_CLOSING && desiredState == MOTOR_OPENING)) {
         safeStopMotor();
@@ -389,12 +421,13 @@ void handleWebSocketMessage(uint8_t * payload, size_t length) {
         int target = doc["target"];
         if (target < 0 || target > 100) return;
 
+        // REQUIREMENT 5: Calculate target position from 0-100% slider
         targetPositionPercent = target;
         targetEncoderCount = calculateTargetCount(target);
 
         if (abs(targetEncoderCount - encoderCount) <= POSITION_TOLERANCE) {
             safeStopMotor();
-            sendCommandResult(commandId, true, "Already at target position");
+            sendCommandResult(commandId, true, "Already at requested target position");
             return;
         }
 
@@ -448,6 +481,9 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
     }
 }
 
+// ==========================================
+// MONITORING & LOCAL HARDWARE SAFETY ENGINE
+// ==========================================
 void checkSafetyAndLimits() {
     if (digitalRead(PIN_ESTOP) == ESTOP_TRIGGERED) {
         if (currentMotorState != MOTOR_FAULT) {
@@ -488,14 +524,17 @@ void checkSafetyAndLimits() {
         }
     }
 
+    // REQUIREMENT 6: Stop both relays when target encoder count is reached
     if (currentMotorState == MOTOR_OPENING) {
         if (encoderCount >= targetEncoderCount - POSITION_TOLERANCE) {
-            safeStopMotor();
+            safeStopMotor(); // Both relays OFF
+            Serial.printf("[TARGET REACHED] Position = %d%% (Encoder: %d)\n", targetPositionPercent, (int)encoderCount);
             sendStatusUpdate();
         }
     } else if (currentMotorState == MOTOR_CLOSING) {
         if (encoderCount <= targetEncoderCount + POSITION_TOLERANCE) {
-            safeStopMotor();
+            safeStopMotor(); // Both relays OFF
+            Serial.printf("[TARGET REACHED] Position = %d%% (Encoder: %d)\n", targetPositionPercent, (int)encoderCount);
             sendStatusUpdate();
         }
     }
@@ -526,9 +565,6 @@ void checkSafetyAndLimits() {
     }
 }
 
-// ==========================================
-// WI-FI CONNECTION ENGINE
-// ==========================================
 void connectWiFi() {
     if (WiFi.status() == WL_CONNECTED || captivePortalActive) return;
 
@@ -570,33 +606,44 @@ void connectWiFi() {
     }
 }
 
+// ==========================================
+// ARDUINO SETUP
+// ==========================================
 void setup() {
     Serial.begin(115200);
     delay(500);
 
     loadEEPROMConfig();
 
-    pinMode(PIN_OPEN_RELAY, OUTPUT);
-    pinMode(PIN_CLOSE_RELAY, OUTPUT);
-    digitalWrite(PIN_OPEN_RELAY, RELAY_STATE_OFF);
-    digitalWrite(PIN_CLOSE_RELAY, RELAY_STATE_OFF);
+    // REQUIREMENT 8: Safe relay OFF states during boot and reset
+    pinMode(RELAY_OPEN_PIN, OUTPUT);
+    pinMode(RELAY_CLOSE_PIN, OUTPUT);
+    digitalWrite(RELAY_OPEN_PIN, RELAY_STATE_OFF);
+    digitalWrite(RELAY_CLOSE_PIN, RELAY_STATE_OFF);
+    openRelayActive = false;
+    closeRelayActive = false;
 
     isCalibrated = false;
 
-    pinMode(PIN_ENCODER_A, INPUT_PULLUP);
-    pinMode(PIN_ENCODER_B, INPUT_PULLUP);
+    // REQUIREMENT 1 & 9: Interrupt-based quadrature pins with internal pullups for signal conditioning
+    pinMode(ENCODER_A_PIN, INPUT_PULLUP);
+    pinMode(ENCODER_B_PIN, INPUT_PULLUP);
     pinMode(PIN_OPEN_LIMIT, INPUT_PULLUP);
     pinMode(PIN_CLOSE_LIMIT, INPUT_PULLUP);
     pinMode(PIN_OVERLOAD_FAULT, INPUT_PULLUP);
     pinMode(PIN_ESTOP, INPUT_PULLUP);
 
-    attachInterrupt(digitalPinToInterrupt(PIN_ENCODER_A), handleEncoderISR, CHANGE);
-    attachInterrupt(digitalPinToInterrupt(PIN_ENCODER_B), handleEncoderISR, CHANGE);
+    // REQUIREMENT 1: Attach hardware interrupts on D5 (GPIO14) and D6 (GPIO12)
+    attachInterrupt(digitalPinToInterrupt(ENCODER_A_PIN), handleEncoderISR, CHANGE);
+    attachInterrupt(digitalPinToInterrupt(ENCODER_B_PIN), handleEncoderISR, CHANGE);
 
     WiFi.hostname(DEVICE_ID);
     connectWiFi();
 }
 
+// ==========================================
+// ARDUINO MAIN LOOP
+// ==========================================
 void loop() {
     if (captivePortalActive) {
         dnsServer.processNextRequest();
