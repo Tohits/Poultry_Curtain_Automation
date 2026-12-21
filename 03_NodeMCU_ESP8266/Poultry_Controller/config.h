@@ -73,7 +73,8 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 // ==========================================
 // 5. RELAY MODULE POLARITY & FAIL-SAFE LOGIC
 // ==========================================
-#define RELAY_ACTIVE_LOW    true
+// Set RELAY_ACTIVE_LOW to false if your relay module is Active-HIGH (where LOW = OFF and HIGH = ON)
+#define RELAY_ACTIVE_LOW    false
 
 #define RELAY_STATE_ON   (RELAY_ACTIVE_LOW ? LOW : HIGH)
 #define RELAY_STATE_OFF  (RELAY_ACTIVE_LOW ? HIGH : LOW)
