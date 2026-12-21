@@ -71,19 +71,19 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 #define PIN_ESTOP           21  // ESP32 GPIO21 - Emergency Stop Monitor (NC, Internal Pullup)
 
 // ==========================================
-// 5. RELAY MODULE POLARITY & FAIL-SAFE LOGIC
+// 5. INDEPENDENT RELAY POLARITY CONFIGURATION
 // ==========================================
-// Set RELAY_ACTIVE_LOW to false if your relay module is Active-HIGH (where LOW = OFF and HIGH = ON)
-#define RELAY_ACTIVE_LOW    false
+// Set each relay's active logic polarity independently (true = Active-LOW, false = Active-HIGH)
+#define RELAY_OPEN_ACTIVE_LOW    true   // Relay 1 (OPEN) polarity
+#define RELAY_CLOSE_ACTIVE_LOW   false  // Relay 2 (CLOSE) polarity
 
-#define RELAY_STATE_ON   (RELAY_ACTIVE_LOW ? LOW : HIGH)
-#define RELAY_STATE_OFF  (RELAY_ACTIVE_LOW ? HIGH : LOW)
+#define RELAY_OPEN_STATE_ON     (RELAY_OPEN_ACTIVE_LOW ? LOW : HIGH)
+#define RELAY_OPEN_STATE_OFF    (RELAY_OPEN_ACTIVE_LOW ? HIGH : LOW)
+
+#define RELAY_CLOSE_STATE_ON    (RELAY_CLOSE_ACTIVE_LOW ? LOW : HIGH)
+#define RELAY_CLOSE_STATE_OFF   (RELAY_CLOSE_ACTIVE_LOW ? HIGH : LOW)
 
 // FAIL-SAFE NORMALLY CLOSED (NC) SWITCH LOGIC:
-// When NC switch is wired to GND with internal pull-up:
-// - Normal state (switch closed / unbroken wire): GPIO reads LOW.
-// - Triggered state (limit hit / button pressed / BROKEN WIRE): GPIO reads HIGH!
-// Result: Wire disconnection automatically causes a safe HIGH trigger state (Fail-Safe)!
 #define LIMIT_SWITCH_TRIGGERED  HIGH
 #define ESTOP_TRIGGERED         HIGH
 #define OVERLOAD_TRIGGERED      HIGH

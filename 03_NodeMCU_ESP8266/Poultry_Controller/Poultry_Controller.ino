@@ -11,8 +11,8 @@
  *                  - PIN_CLOSE_LIMIT: ESP32 GPIO33 (NC, Internal Pullup)
  *                  - PIN_OVERLOAD:    ESP32 GPIO27 (NC, Internal Pullup)
  *                  - PIN_ESTOP:       ESP32 GPIO21 (NC, Internal Pullup)
- * Features: Complete Bench Test Mode (Limit Switches & Safety Switches Bypassed for Bench Test),
- *           Infinite Auto-Reconnect, Native ESP32 Cloudflare TLS, x4 Encoder, Relay Interlocks
+ * Features: Independent Relay Polarity Control, Auto-Reconnect, Native ESP32 SSL,
+ *           EEPROM Storage, Wi-Fi Captive Portal, x4 Encoder, Relay Interlocks
  * ======================================================================================
  */
 
@@ -83,7 +83,7 @@ int32_t targetEncoderCount = 0;
 int currentPositionPercent = 0;
 int targetPositionPercent = 0;
 
-bool isCalibrated = true; // Auto-calibrated for bench testing without limit switches
+bool isCalibrated = true; // Auto-calibrated for bench testing without physical limit switches
 bool isFaulted = false;
 String faultReason = "";
 bool isAuthenticated = false;
@@ -338,8 +338,8 @@ void IRAM_ATTR handleEncoderISR()
 // ==========================================
 void setRelayOutputs(bool openOn, bool closeOn) {
     if (openOn && closeOn) {
-        digitalWrite(RELAY_OPEN_PIN, RELAY_STATE_OFF);
-        digitalWrite(RELAY_CLOSE_PIN, RELAY_STATE_OFF);
+        digitalWrite(RELAY_OPEN_PIN, RELAY_OPEN_STATE_OFF);
+        digitalWrite(RELAY_CLOSE_PIN, RELAY_CLOSE_STATE_OFF);
         openRelayActive = false;
         closeRelayActive = false;
         triggerFault("HARDWARE_INTERLOCK_DUAL_RELAY_PREVENTED");
@@ -349,8 +349,8 @@ void setRelayOutputs(bool openOn, bool closeOn) {
     openRelayActive = openOn;
     closeRelayActive = closeOn;
 
-    digitalWrite(RELAY_OPEN_PIN, openOn ? RELAY_STATE_ON : RELAY_STATE_OFF);
-    digitalWrite(RELAY_CLOSE_PIN, closeOn ? RELAY_STATE_ON : RELAY_STATE_OFF);
+    digitalWrite(RELAY_OPEN_PIN, openOn ? RELAY_OPEN_STATE_ON : RELAY_OPEN_STATE_OFF);
+    digitalWrite(RELAY_CLOSE_PIN, closeOn ? RELAY_CLOSE_STATE_ON : RELAY_CLOSE_STATE_OFF);
 }
 
 void safeStopMotor() {
@@ -733,11 +733,11 @@ void setup() {
 
     loadEEPROMConfig();
 
-    // Force Relays OFF during boot
+    // Force Relays OFF during boot according to independent polarity settings
     pinMode(RELAY_OPEN_PIN, OUTPUT);
     pinMode(RELAY_CLOSE_PIN, OUTPUT);
-    digitalWrite(RELAY_OPEN_PIN, RELAY_STATE_OFF);
-    digitalWrite(RELAY_CLOSE_PIN, RELAY_STATE_OFF);
+    digitalWrite(RELAY_OPEN_PIN, RELAY_OPEN_STATE_OFF);
+    digitalWrite(RELAY_CLOSE_PIN, RELAY_CLOSE_STATE_OFF);
     openRelayActive = false;
     closeRelayActive = false;
 
