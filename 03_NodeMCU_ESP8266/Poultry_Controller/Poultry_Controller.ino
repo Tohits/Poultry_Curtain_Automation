@@ -11,8 +11,8 @@
  *                  - PIN_CLOSE_LIMIT: ESP32 GPIO33 (NC, Internal Pullup)
  *                  - PIN_OVERLOAD:    ESP32 GPIO27 (NC, Internal Pullup)
  *                  - PIN_ESTOP:       ESP32 GPIO21 (NC, Internal Pullup)
- * Features: Mandatory 3-Second (3000ms) Direction Reversal Deadtime Delay,
- *           Interlocked Dual-Relay Protection, Closed-Loop Encoder Target Stopping
+ * Features: Auto-Fault Clear on New Command, 3-Second Reversal Delay,
+ *           Independent Relay Polarity, Infinite Auto-Reconnect, Native SSL
  * ======================================================================================
  */
 
@@ -396,7 +396,6 @@ int32_t calculateTargetCount(int percent) {
 // MOTOR DIRECTION CONTROL
 // ==========================================
 void requestMotorMovement(MotorState desiredState) {
-    if (isFaulted) return;
     if (desiredState == currentMotorState) return;
 
     if (desiredState == MOTOR_STOPPED) {
@@ -515,6 +514,9 @@ void handleWebSocketMessage(uint8_t * payload, size_t length) {
         int target = doc["target"];
         if (target < 0 || target > 100) return;
 
+        isFaulted = false; // Auto-clear any previous bench fault on new command
+        faultReason = "";
+
         targetPositionPercent = target;
         targetEncoderCount = calculateTargetCount(target);
 
@@ -537,6 +539,7 @@ void handleWebSocketMessage(uint8_t * payload, size_t length) {
         sendCommandResult(commandId, true, "Emergency stop executed.");
     }
     else if (strcmp(type, "START_HOMING") == 0) {
+        isFaulted = false;
         isCalibrated = true;
         encoderCount = 0;
         safeStopMotor();
