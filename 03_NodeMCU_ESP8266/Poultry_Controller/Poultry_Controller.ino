@@ -1,24 +1,30 @@
 /*
  * ======================================================================================
- * Smart Poultry Farm Curtain Automation - NodeMCU ESP8266 Firmware
- * Microcontroller: NodeMCU ESP8266 (ESP-12E / ESP-12F)
+ * Smart Poultry Farm Curtain Automation - ESP32-S / ESP32 Firmware
+ * Microcontroller: ESP32-S / ESP32-WROOM-32 Dev Module
  * Hardware Driver: TWO SEPARATE SINGLE-CHANNEL RELAY MODULES
- *                  - RELAY_OPEN_PIN:  NodeMCU D1 / GPIO5
- *                  - RELAY_CLOSE_PIN: NodeMCU D2 / GPIO4
- * Rotary Encoder:  - ENCODER_A_PIN:   NodeMCU D5 / GPIO14 (Hardware Interrupt, x4 Quadrature)
- *                  - ENCODER_B_PIN:   NodeMCU D6 / GPIO12 (Hardware Interrupt, x4 Quadrature)
- * Safety & Limits: - PIN_OPEN_LIMIT:  NodeMCU D7 / GPIO13 (NC, Fail-Safe Wire Disconnect = HIGH)
- *                  - PIN_CLOSE_LIMIT: NodeMCU D0 / GPIO16 (NC, Polled, External 10k Pullup)
- *                  - PIN_ESTOP:       NodeMCU RX / GPIO3  (Optocoupled Non-Strapping Monitor)
- *                  - PIN_OVERLOAD:    NodeMCU D4 / GPIO2  (Optocoupled Monitor / Boot-Safe)
- * Features: Fail-Closed NTP Time Sync, BearSSL X.509 Root CA Trust Anchor WSS (beginSslWithCA),
+ *                  - RELAY_OPEN_PIN:  ESP32 GPIO22
+ *                  - RELAY_CLOSE_PIN: ESP32 GPIO23
+ * Rotary Encoder:  - ENCODER_A_PIN:   ESP32 GPIO18 (Hardware Interrupt, x4 Quadrature)
+ *                  - ENCODER_B_PIN:   ESP32 GPIO19 (Hardware Interrupt, x4 Quadrature)
+ * Safety & Limits: - PIN_OPEN_LIMIT:  ESP32 GPIO32 (NC, Internal Pullup)
+ *                  - PIN_CLOSE_LIMIT: ESP32 GPIO33 (NC, Internal Pullup)
+ *                  - PIN_OVERLOAD:    ESP32 GPIO27 (NC, Internal Pullup)
+ *                  - PIN_ESTOP:       ESP32 GPIO21 (NC, Internal Pullup)
+ * Features: Fail-Closed TLS X.509 Root CA WSS (beginSslWithCA), NTP Time Sync,
  *           EEPROM Storage, Wi-Fi Captive Portal, x4 Quadrature Encoder, Relay Interlocks
  * ======================================================================================
  */
 
+#if defined(ESP8266)
 #include <ESP8266WiFi.h>
-#include <DNSServer.h>
 #include <ESP8266WebServer.h>
+#elif defined(ESP32)
+#include <WiFi.h>
+#include <WebServer.h>
+#endif
+
+#include <DNSServer.h>
 #include <EEPROM.h>
 #include <WiFiClientSecure.h>
 #include <WebSocketsClient.h>
@@ -39,12 +45,18 @@ struct ConfigSettings {
 
 ConfigSettings sysConfig;
 
-// BearSSL Trust Anchor Object
+#if defined(ESP8266)
 BearSSL::X509List rootCA(ROOT_CA_PEM);
+#endif
 
 // Captive Portal Objects
 DNSServer dnsServer;
+#if defined(ESP8266)
 ESP8266WebServer server(80);
+#elif defined(ESP32)
+WebServer server(80);
+#endif
+
 const byte DNS_PORT = 53;
 
 bool captivePortalActive = false;
@@ -87,20 +99,6 @@ bool openRelayActive = false;
 bool closeRelayActive = false;
 
 // ==========================================
-// RANDOM SETUP PASSWORD GENERATOR
-// ==========================================
-void generateSetupPassword(char* buffer, size_t length) {
-    const char chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$";
-    size_t charCount = sizeof(chars) - 1;
-    randomSeed(micros() ^ analogRead(A0));
-
-    for (size_t i = 0; i < length - 1; i++) {
-        buffer[i] = chars[random(0, charCount)];
-    }
-    buffer[length - 1] = '\0';
-}
-
-// ==========================================
 // EEPROM HELPER FUNCTIONS
 // ==========================================
 void loadEEPROMConfig() {
@@ -108,13 +106,15 @@ void loadEEPROMConfig() {
     EEPROM.get(0, sysConfig);
 
     if (sysConfig.magic != 0x42) {
-        Serial.println("[EEPROM] Initializing new device configuration parameters...");
+        Serial.println("[EEPROM] Initializing new device security parameters...");
 
+#if defined(ESP8266)
         uint32_t chipId = ESP.getChipId();
-        snprintf(sysConfig.ap_ssid, sizeof(sysConfig.ap_ssid), "Poultry-AP-%06X", chipId);
-
-        // Generate random 16-character WPA2 AP password on first setup
-        generateSetupPassword(sysConfig.ap_password, 17);
+#elif defined(ESP32)
+        uint32_t chipId = (uint32_t)ESP.getEfuseMac();
+#endif
+        snprintf(sysConfig.ap_ssid, sizeof(sysConfig.ap_ssid), "Poultry-AP-%06X", chipId & 0xFFFFFF);
+        strncpy(sysConfig.ap_password, DEFAULT_AP_PASSWORD, sizeof(sysConfig.ap_password));
 
         strncpy(sysConfig.wifi_ssid, "", sizeof(sysConfig.wifi_ssid));
         strncpy(sysConfig.wifi_password, "", sizeof(sysConfig.wifi_password));
@@ -126,7 +126,7 @@ void loadEEPROMConfig() {
         EEPROM.commit();
 
         Serial.printf("  AP SSID: %s\n", sysConfig.ap_ssid);
-        Serial.println("  Random AP Setup Password generated and saved to internal EEPROM.");
+        Serial.printf("  AP Password: %s\n", sysConfig.ap_password);
     } else {
         Serial.println("[EEPROM] Loaded valid settings from flash memory.");
         Serial.printf("  SSID: %s\n", sysConfig.wifi_ssid);
@@ -152,10 +152,10 @@ void clearEEPROMConfig() {
 }
 
 // ==========================================
-// NTP TIME SYNCHRONIZATION FOR BEARSSL TLS
+// NTP TIME SYNCHRONIZATION FOR TLS
 // ==========================================
 bool syncNTPTime() {
-    Serial.println("[NTP] Synchronizing UTC time for BearSSL X.509 certificate verification...");
+    Serial.println("[NTP] Synchronizing UTC time for X.509 certificate verification...");
     configTime(0, 0, "pool.ntp.org", "time.nist.gov");
 
     unsigned long startNTP = millis();
@@ -206,7 +206,7 @@ String generatePortalHTML() {
                   "</style></head><body>"
                   "<div class='card'>"
                   "<h2>Poultry Curtain Setup</h2>"
-                  "<p style='font-size:13px;color:#94a3b8;'>Connect NodeMCU to farm Wi-Fi router.</p>"
+                  "<p style='font-size:13px;color:#94a3b8;'>Connect controller to farm Wi-Fi router.</p>"
                   "<form action='/save' method='POST'>"
                   "<label>Select Farm Wi-Fi Network:</label>"
                   "<select name='ssid'>" + options + "</select>"
@@ -244,7 +244,7 @@ void handlePortalSave() {
         saveEEPROMConfig();
 
         String resp = "<!DOCTYPE html><html><body style='background:#0f172a;color:#10b981;font-family:Arial;text-align:center;padding:50px;'>"
-                      "<h2>Settings Saved!</h2><p style='color:#94a3b8;'>NodeMCU is restarting...</p></body></html>";
+                      "<h2>Settings Saved!</h2><p style='color:#94a3b8;'>Restarting...</p></body></html>";
         server.send(200, "text/html", resp);
         delay(2000);
         ESP.restart();
@@ -297,7 +297,12 @@ void startCaptivePortal() {
 // ==========================================
 // HARDWARE INTERRUPT & ENCODER DECODING
 // ==========================================
-void ICACHE_RAM_ATTR handleEncoderISR() {
+#if defined(ESP8266)
+void ICACHE_RAM_ATTR handleEncoderISR()
+#elif defined(ESP32)
+void IRAM_ATTR handleEncoderISR()
+#endif
+{
     static uint8_t lastState = 0;
     static uint32_t lastInterruptTime = 0;
 
@@ -571,10 +576,10 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
 // MONITORING & FAIL-SAFE POLLING ENGINE
 // ==========================================
 void checkSafetyAndLimits() {
-    // FAIL-SAFE INVERTED OPTOCOUPLER / NC SWITCH MONITORING:
-    // E-Stop & Overload (Optocoupled Active-HIGH Output):
-    // Normal Un-Triggered State = HIGH (3.3V)
-    // E-Stop Pressed / Overload Tripped / WIRE BROKEN = LOW (0V)!
+    // FAIL-SAFE NORMALLY CLOSED (NC) SWITCH MONITORING:
+    // With NC switches wired to GND with internal pullups:
+    // Closed switch / normal wire = LOW.
+    // Open switch / Limit Hit / E-Stop Pressed / WIRE BROKEN = HIGH!
     if (digitalRead(PIN_ESTOP) == ESTOP_TRIGGERED) {
         if (currentMotorState != MOTOR_FAULT) {
             triggerFault("EMERGENCY_STOP_BUTTON_PRESSED_OR_WIRE_DISCONNECTED");
@@ -590,7 +595,6 @@ void checkSafetyAndLimits() {
     }
 
     bool openLimitHit = (digitalRead(PIN_OPEN_LIMIT) == LIMIT_SWITCH_TRIGGERED);
-    // GPIO16 (D0) Polled Input (requires external 10k pullup to 3.3V)
     bool closeLimitHit = (digitalRead(PIN_CLOSE_LIMIT) == LIMIT_SWITCH_TRIGGERED);
 
     if (currentMotorState == MOTOR_OPENING) {
@@ -611,7 +615,7 @@ void checkSafetyAndLimits() {
             encoderCount = ENCODER_MIN_COUNT;
             currentPositionPercent = 0;
             isCalibrated = true;
-            Serial.println("[LIMIT HIT / FAIL-SAFE] Fully Closed limit (GPIO16) triggered or wire disconnected. Position calibrated = 0%.");
+            Serial.println("[LIMIT HIT / FAIL-SAFE] Fully Closed limit triggered or wire disconnected. Position calibrated = 0%.");
             sendStatusUpdate();
             return;
         }
@@ -691,12 +695,20 @@ void connectWiFi() {
 
             const char* host = strlen(sysConfig.ws_host) > 0 ? sysConfig.ws_host : DEFAULT_WS_HOST;
 
-            // Strict BearSSL X.509 Root CA TLS WSS Connection (Using beginSslWithCA & ISRG Root X1)
+            // Strict X.509 Root CA TLS WSS Connection (Using beginSslWithCA)
+#if defined(ESP8266)
             if (WS_USE_SSL) {
                 webSocket.beginSslWithCA(host, WS_PORT, WS_PATH, &rootCA);
             } else {
                 webSocket.begin(host, WS_PORT, WS_PATH);
             }
+#elif defined(ESP32)
+            if (WS_USE_SSL) {
+                webSocket.beginSslWithCA(host, WS_PORT, WS_PATH, ROOT_CA_PEM);
+            } else {
+                webSocket.begin(host, WS_PORT, WS_PATH);
+            }
+#endif
 
             webSocket.onEvent(webSocketEvent);
             webSocket.setReconnectInterval(wsReconnectInterval);
@@ -726,18 +738,23 @@ void setup() {
 
     isCalibrated = false;
 
-    // Pin Modes
+    // ESP32-S Pin Modes (All safe non-strapping pins with internal pullup support)
     pinMode(ENCODER_A_PIN, INPUT_PULLUP);
     pinMode(ENCODER_B_PIN, INPUT_PULLUP);
     pinMode(PIN_OPEN_LIMIT, INPUT_PULLUP);
-    pinMode(PIN_CLOSE_LIMIT, INPUT); // Requires external 10k pullup to 3.3V
+    pinMode(PIN_CLOSE_LIMIT, INPUT_PULLUP);
     pinMode(PIN_OVERLOAD_FAULT, INPUT_PULLUP);
-    pinMode(PIN_ESTOP, INPUT_PULLUP); // Rx (GPIO3) Safe Non-Strapping Pin
+    pinMode(PIN_ESTOP, INPUT_PULLUP);
 
     attachInterrupt(digitalPinToInterrupt(ENCODER_A_PIN), handleEncoderISR, CHANGE);
     attachInterrupt(digitalPinToInterrupt(ENCODER_B_PIN), handleEncoderISR, CHANGE);
 
+#if defined(ESP8266)
     WiFi.hostname(DEVICE_ID);
+#elif defined(ESP32)
+    WiFi.setHostname(DEVICE_ID);
+#endif
+
     connectWiFi();
 }
 

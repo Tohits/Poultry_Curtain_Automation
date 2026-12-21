@@ -55,26 +55,21 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 #define HEARTBEAT_INTERVAL_MS         5000
 
 // ==========================================
-// 4. HARDWARE PIN ASSIGNMENTS (NodeMCU ESP8266)
+// 4. HARDWARE PIN ASSIGNMENTS (ESP32-S / ESP32 WROOM-32)
 // ==========================================
 // RELAY OUTPUTS (TWO SINGLE-CHANNEL RELAYS):
-#define RELAY_OPEN_PIN      5   // NodeMCU D1 (GPIO5) - Control for Contactor KM1 (OPEN)
-#define RELAY_CLOSE_PIN     4   // NodeMCU D2 (GPIO4) - Control for Contactor KM2 (CLOSE)
+#define RELAY_OPEN_PIN      22  // ESP32 GPIO22 - Control for Contactor KM1 (OPEN)
+#define RELAY_CLOSE_PIN     23  // ESP32 GPIO23 - Control for Contactor KM2 (CLOSE)
 
 // QUADRATURE ROTARY ENCODER INTERRUPT PINS:
-#define ENCODER_A_PIN       14  // NodeMCU D5 (GPIO14) - Encoder Channel A Interrupt (INPUT_PULLUP)
-#define ENCODER_B_PIN       12  // NodeMCU D6 (GPIO12) - Encoder Channel B Interrupt (INPUT_PULLUP)
+#define ENCODER_A_PIN       18  // ESP32 GPIO18 - Encoder Channel A Interrupt (INPUT_PULLUP)
+#define ENCODER_B_PIN       19  // ESP32 GPIO19 - Encoder Channel B Interrupt (INPUT_PULLUP)
 
-// SENSORS & SAFETY INPUT PINS:
-#define PIN_OPEN_LIMIT      13  // NodeMCU D7 (GPIO13) - Fully Open Limit Switch (NC, Internal Pullup)
-#define PIN_CLOSE_LIMIT     16  // NodeMCU D0 (GPIO16) - Fully Closed Limit Switch (NC, External 10k Pullup to 3.3V)
-                                // NOTE: GPIO16 does NOT support internal pullup on ESP8266!
-
-// BOOT PIN ISOLATION & PC817 INVERTED OPTOCOUPLER INTERFACE:
-// GPIO0 (D3) and GPIO2 (D4) MUST read HIGH (3.3V) during power-on reset for SPI Flash boot execution.
-// PC817 optocouplers with 10k pull-up resistors to 3.3V hold GPIO0/2 HIGH at bootup!
-#define PIN_OVERLOAD_FAULT  2   // NodeMCU D4 (GPIO2)  - Thermal Overload Monitor (PC817 Optocoupled / Boot-Safe)
-#define PIN_ESTOP           0   // NodeMCU D3 (GPIO0)  - Emergency Stop Monitor (PC817 Optocoupled / Boot-Safe)
+// SENSORS & SAFETY INPUT PINS (All non-strapping, safe GPIOs with internal pullup support):
+#define PIN_OPEN_LIMIT      32  // ESP32 GPIO32 - Fully Open Limit Switch (NC, Internal Pullup)
+#define PIN_CLOSE_LIMIT     33  // ESP32 GPIO33 - Fully Closed Limit Switch (NC, Internal Pullup)
+#define PIN_OVERLOAD_FAULT  27  // ESP32 GPIO27 - Thermal Overload Monitor (NC, Internal Pullup)
+#define PIN_ESTOP           21  // ESP32 GPIO21 - Emergency Stop Monitor (NC, Internal Pullup)
 
 // ==========================================
 // 5. RELAY MODULE POLARITY & FAIL-SAFE LOGIC
@@ -85,11 +80,13 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 #define RELAY_STATE_OFF  (RELAY_ACTIVE_LOW ? HIGH : LOW)
 
 // FAIL-SAFE NORMALLY CLOSED (NC) SWITCH LOGIC:
-// - Limit Switches (GPIO13 & GPIO16 with NC to GND): Intact wire = LOW. Open/Cut Wire = HIGH!
-// - E-Stop & Overload (Optocoupled Active-HIGH Output): Normal = HIGH. Triggered/Cut Wire = LOW!
+// When NC switch is wired to GND with internal pull-up:
+// - Normal state (switch closed / unbroken wire): GPIO reads LOW.
+// - Triggered state (limit hit / button pressed / BROKEN WIRE): GPIO reads HIGH!
+// Result: Wire disconnection automatically causes a safe HIGH trigger state (Fail-Safe)!
 #define LIMIT_SWITCH_TRIGGERED  HIGH
-#define ESTOP_TRIGGERED         LOW
-#define OVERLOAD_TRIGGERED      LOW
+#define ESTOP_TRIGGERED         HIGH
+#define OVERLOAD_TRIGGERED      HIGH
 
 // ==========================================
 // 6. ENCODER CALIBRATION & MATHEMATICAL DERIVATION
