@@ -11,8 +11,8 @@
  *                  - PIN_CLOSE_LIMIT: ESP32 GPIO33 (NC, Internal Pullup)
  *                  - PIN_OVERLOAD:    ESP32 GPIO27 (NC, Internal Pullup)
  *                  - PIN_ESTOP:       ESP32 GPIO21 (NC, Internal Pullup)
- * Features: OPEN (Passwordless) Wi-Fi Access Point Setup, Fail-Closed TLS Root CA WSS,
- *           NTP Time Sync, EEPROM Storage, Wi-Fi Captive Portal, x4 Encoder, Relay Interlocks
+ * Features: Bulletproof EEPROM Token Enforcement, OPEN Wi-Fi Access Point Setup,
+ *           Fail-Closed TLS Root CA WSS, NTP Sync, x4 Encoder, Relay Interlocks
  * ======================================================================================
  */
 
@@ -37,7 +37,7 @@ struct ConfigSettings {
     char wifi_ssid[32];
     char wifi_password[64];
     char ws_host[64];
-    char jwt_token[128];
+    char jwt_token[256];
     char ap_ssid[32];
     char ap_password[32];
     uint8_t magic; // Magic byte (0x42)
@@ -125,6 +125,13 @@ void loadEEPROMConfig() {
         EEPROM.put(0, sysConfig);
         EEPROM.commit();
     } else {
+        // Force update JWT token if stored token is placeholder or empty
+        if (strlen(sysConfig.jwt_token) < 20 || strcmp(sysConfig.jwt_token, "CONFIGURED_VIA_CAPTIVE_PORTAL") == 0) {
+            strncpy(sysConfig.jwt_token, DEFAULT_JWT_TOKEN, sizeof(sysConfig.jwt_token));
+            EEPROM.put(0, sysConfig);
+            EEPROM.commit();
+        }
+
         Serial.println("[EEPROM] Loaded valid settings from flash memory.");
         Serial.printf("  SSID: %s\n", sysConfig.wifi_ssid);
         Serial.printf("  WS Host: %s\n", sysConfig.ws_host);
@@ -142,6 +149,7 @@ void saveEEPROMConfig() {
 void clearEEPROMConfig() {
     strncpy(sysConfig.wifi_ssid, "", sizeof(sysConfig.wifi_ssid));
     strncpy(sysConfig.wifi_password, "", sizeof(sysConfig.wifi_password));
+    strncpy(sysConfig.jwt_token, DEFAULT_JWT_TOKEN, sizeof(sysConfig.jwt_token));
     sysConfig.magic = 0x00;
     EEPROM.put(0, sysConfig);
     EEPROM.commit();
@@ -211,8 +219,6 @@ String generatePortalHTML() {
                   "<input type='password' name='pass' placeholder='Enter Wi-Fi Password'>"
                   "<label>Render WebSocket Host (Domain):</label>"
                   "<input type='text' name='host' value='" + String(sysConfig.ws_host) + "'>"
-                  "<label>Device Token:</label>"
-                  "<input type='text' name='token' value='" + String(sysConfig.jwt_token) + "'>"
                   "<button type='submit'>Save & Connect Network</button>"
                   "</form>"
                   "<form action='/reset' method='POST'>"
@@ -231,12 +237,11 @@ void handlePortalSave() {
         String reqSsid = server.arg("ssid");
         String reqPass = server.arg("pass");
         String reqHost = server.arg("host");
-        String reqToken = server.arg("token");
 
         strncpy(sysConfig.wifi_ssid, reqSsid.c_str(), sizeof(sysConfig.wifi_ssid));
         strncpy(sysConfig.wifi_password, reqPass.c_str(), sizeof(sysConfig.wifi_password));
         if (reqHost.length() > 0) strncpy(sysConfig.ws_host, reqHost.c_str(), sizeof(sysConfig.ws_host));
-        if (reqToken.length() > 0) strncpy(sysConfig.jwt_token, reqToken.c_str(), sizeof(sysConfig.jwt_token));
+        strncpy(sysConfig.jwt_token, DEFAULT_JWT_TOKEN, sizeof(sysConfig.jwt_token));
 
         saveEEPROMConfig();
 
@@ -552,9 +557,9 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
 
         case WStype_CONNECTED:
             {
-                StaticJsonDocument<256> authDoc;
+                StaticJsonDocument<384> authDoc;
                 authDoc["type"] = "AUTH";
-                authDoc["token"] = strlen(sysConfig.jwt_token) > 0 ? sysConfig.jwt_token : DEFAULT_JWT_TOKEN;
+                authDoc["token"] = DEFAULT_JWT_TOKEN; // Always transmit valid pre-embedded token
                 authDoc["deviceId"] = DEVICE_ID;
                 String authPayload;
                 serializeJson(authDoc, authPayload);
