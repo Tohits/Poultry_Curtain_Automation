@@ -11,8 +11,8 @@
  *                  - PIN_CLOSE_LIMIT: ESP32 GPIO33 (NC, Internal Pullup)
  *                  - PIN_OVERLOAD:    ESP32 GPIO27 (NC, Internal Pullup)
  *                  - PIN_ESTOP:       ESP32 GPIO21 (NC, Internal Pullup)
- * Features: Bench Test Bypass (E-Stop Bypassed for Initial Online Test),
- *           Fail-Closed TLS Root CA WSS, NTP Sync, x4 Encoder, Relay Interlocks
+ * Features: Guaranteed WebSocket Connection Initialization, Fail-Closed TLS,
+ *           NTP Sync, EEPROM Storage, Wi-Fi Captive Portal, x4 Encoder, Relay Interlocks
  * ======================================================================================
  */
 
@@ -61,6 +61,7 @@ const byte DNS_PORT = 53;
 
 bool captivePortalActive = false;
 unsigned long captivePortalStartTime = 0;
+static bool wsStarted = false;
 
 // Motor State Machine
 enum MotorState {
@@ -669,62 +670,57 @@ void checkSafetyAndLimits() {
 }
 
 void connectWiFi() {
-    if (WiFi.status() == WL_CONNECTED || captivePortalActive) return;
+    if (captivePortalActive) return;
 
-    if (strlen(sysConfig.wifi_ssid) == 0) {
-        Serial.println("[Wi-Fi] No SSID configured in EEPROM. Launching Captive Portal...");
-        startCaptivePortal();
+    if (WiFi.status() != WL_CONNECTED) {
+        wsStarted = false;
+
+        if (strlen(sysConfig.wifi_ssid) == 0) {
+            Serial.println("[Wi-Fi] No SSID configured in EEPROM. Launching Captive Portal...");
+            startCaptivePortal();
+            return;
+        }
+
+        if (millis() - lastWiFiCheckTime > WIFI_RECONNECT_MS) {
+            lastWiFiCheckTime = millis();
+            Serial.printf("[Wi-Fi] Attempting connection to saved SSID: %s...\n", sysConfig.wifi_ssid);
+            WiFi.mode(WIFI_STA);
+            WiFi.begin(sysConfig.wifi_ssid, sysConfig.wifi_password);
+        }
         return;
     }
 
-    if (millis() - lastWiFiCheckTime > WIFI_RECONNECT_MS) {
-        lastWiFiCheckTime = millis();
-        Serial.printf("[Wi-Fi] Attempting connection to saved SSID: %s...\n", sysConfig.wifi_ssid);
-        WiFi.mode(WIFI_STA);
-        WiFi.begin(sysConfig.wifi_ssid, sysConfig.wifi_password);
+    // Wi-Fi is CONNECTED! Initialize WebSocket WSS if not started yet
+    if (!wsStarted) {
+        Serial.println("\n[Wi-Fi CONNECTED]");
+        Serial.printf("  SSID: %s\n", WiFi.SSID().c_str());
+        Serial.printf("  IP Address: %s\n", WiFi.localIP().toString().c_str());
 
-        unsigned long startAttempt = millis();
-        while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < AP_CONNECT_TIMEOUT) {
-            delay(250);
-            Serial.print(".");
+        if (!syncNTPTime()) {
+            Serial.println("[TLS FATAL ERROR] NTP time synchronization failed! Retrying...");
+            return;
         }
 
-        if (WiFi.status() == WL_CONNECTED) {
-            Serial.println("\n[Wi-Fi CONNECTED]");
-            Serial.printf("  SSID: %s\n", WiFi.SSID().c_str());
-            Serial.printf("  IP Address: %s\n", WiFi.localIP().toString().c_str());
+        const char* host = strlen(sysConfig.ws_host) > 0 ? sysConfig.ws_host : DEFAULT_WS_HOST;
+        Serial.printf("[WSS] Connecting to secure server: wss://%s:%d%s\n", host, WS_PORT, WS_PATH);
 
-            // FAIL-CLOSED TLS SECURITY: NTP Time Synchronization
-            if (!syncNTPTime()) {
-                Serial.println("[TLS FATAL ERROR] NTP time synchronization failed! Aborting WSS connection for security.");
-                return; // FAIL CLOSED: Do NOT open WSS without synchronized system clock!
-            }
-
-            const char* host = strlen(sysConfig.ws_host) > 0 ? sysConfig.ws_host : DEFAULT_WS_HOST;
-
-            Serial.printf("[WSS] Connecting to secure server: wss://%s:%d%s\n", host, WS_PORT, WS_PATH);
-
-            // Strict X.509 Root CA TLS WSS Connection (Using beginSslWithCA)
 #if defined(ESP8266)
-            if (WS_USE_SSL) {
-                webSocket.beginSslWithCA(host, WS_PORT, WS_PATH, &rootCA);
-            } else {
-                webSocket.begin(host, WS_PORT, WS_PATH);
-            }
+        if (WS_USE_SSL) {
+            webSocket.beginSslWithCA(host, WS_PORT, WS_PATH, &rootCA);
+        } else {
+            webSocket.begin(host, WS_PORT, WS_PATH);
+        }
 #elif defined(ESP32)
-            if (WS_USE_SSL) {
-                webSocket.beginSslWithCA(host, WS_PORT, WS_PATH, ROOT_CA_PEM);
-            } else {
-                webSocket.begin(host, WS_PORT, WS_PATH);
-            }
+        if (WS_USE_SSL) {
+            webSocket.beginSslWithCA(host, WS_PORT, WS_PATH, ROOT_CA_PEM);
+        } else {
+            webSocket.begin(host, WS_PORT, WS_PATH);
+        }
 #endif
 
-            webSocket.onEvent(webSocketEvent);
-            webSocket.setReconnectInterval(wsReconnectInterval);
-        } else {
-            Serial.println("\n[Wi-Fi FAILED] Connection timed out. Launching Captive Portal...");
-            startCaptivePortal();
-        }
+        webSocket.onEvent(webSocketEvent);
+        webSocket.setReconnectInterval(wsReconnectInterval);
+        wsStarted = true;
     }
 }
 
