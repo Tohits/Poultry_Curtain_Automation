@@ -56,9 +56,9 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 // ==========================================
 // 4. HARDWARE PIN ASSIGNMENTS (ESP32-S / ESP32 WROOM-32)
 // ==========================================
-// RELAY OUTPUTS (REMAPPED TO PURE GPIO PINS WITH ZERO PCB PULLUPS):
-#define RELAY_OPEN_PIN      25  // ESP32 GPIO25 (P25) - Pure Output for Relay 1 (OPEN)
-#define RELAY_CLOSE_PIN     26  // ESP32 GPIO26 (P26) - Pure Output for Relay 2 (CLOSE)
+// RELAY OUTPUTS (P25 and P26 pure DAC GPIO pins):
+#define RELAY_OPEN_PIN      25  // ESP32 GPIO25 (P25) - Control for Relay 1 (OPEN)
+#define RELAY_CLOSE_PIN     26  // ESP32 GPIO26 (P26) - Control for Relay 2 (CLOSE)
 
 // QUADRATURE ROTARY ENCODER INTERRUPT PINS:
 #define ENCODER_A_PIN       18  // ESP32 GPIO18 - Encoder Channel A Interrupt (INPUT_PULLUP)
@@ -73,9 +73,9 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 // ==========================================
 // 5. INDEPENDENT RELAY POLARITY CONFIGURATION
 // ==========================================
-// Set both relay channels to Active-LOW logic (HIGH = OFF / 3.3V, LOW = ON / 0V)
-#define RELAY_OPEN_ACTIVE_LOW    true   // Relay 1 (P25) - Active-LOW (OFF = HIGH)
-#define RELAY_CLOSE_ACTIVE_LOW   true   // Relay 2 (P26) - Active-LOW (OFF = HIGH)
+// Active-HIGH logic for both relay channels (LOW = OFF / 0V, HIGH = ON / 3.3V)
+#define RELAY_OPEN_ACTIVE_LOW    false  // Relay 1 (P25) - Active-HIGH (OFF = LOW)
+#define RELAY_CLOSE_ACTIVE_LOW   false  // Relay 2 (P26) - Active-HIGH (OFF = LOW)
 
 #define RELAY_OPEN_STATE_ON     (RELAY_OPEN_ACTIVE_LOW ? LOW : HIGH)
 #define RELAY_OPEN_STATE_OFF    (RELAY_OPEN_ACTIVE_LOW ? HIGH : LOW)
@@ -106,7 +106,7 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 // ==========================================
 // 7. MOTOR TIMINGS & SAFETY PARAMETERS
 // ==========================================
-#define MOTOR_DEAD_TIME_MS      1000    // Interlock pause duration before direction change (ms)
+#define MOTOR_DEAD_TIME_MS      3000    // Mandatory 3-second (3000ms) pause delay before direction change
 #define MAX_MOTOR_RUN_TIME_MS   120000  // Continuous motor operation timeout limit (120s)
 #define ENCODER_STALL_TIMEOUT_MS 3000   // No pulse encoder stall threshold while relay active (3s)
 

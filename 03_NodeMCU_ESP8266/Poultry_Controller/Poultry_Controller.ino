@@ -3,16 +3,16 @@
  * Smart Poultry Farm Curtain Automation - ESP32-S / ESP32 Firmware
  * Microcontroller: ESP32-S / ESP32-WROOM-32 Dev Module
  * Hardware Driver: TWO SEPARATE SINGLE-CHANNEL RELAY MODULES
- *                  - RELAY_OPEN_PIN:  ESP32 GPIO22
- *                  - RELAY_CLOSE_PIN: ESP32 GPIO23
+ *                  - RELAY_OPEN_PIN:  ESP32 GPIO25 (P25)
+ *                  - RELAY_CLOSE_PIN: ESP32 GPIO26 (P26)
  * Rotary Encoder:  - ENCODER_A_PIN:   ESP32 GPIO18 (Hardware Interrupt, x4 Quadrature)
  *                  - ENCODER_B_PIN:   ESP32 GPIO19 (Hardware Interrupt, x4 Quadrature)
  * Safety & Limits: - PIN_OPEN_LIMIT:  ESP32 GPIO32 (NC, Internal Pullup)
  *                  - PIN_CLOSE_LIMIT: ESP32 GPIO33 (NC, Internal Pullup)
  *                  - PIN_OVERLOAD:    ESP32 GPIO27 (NC, Internal Pullup)
  *                  - PIN_ESTOP:       ESP32 GPIO21 (NC, Internal Pullup)
- * Features: Independent Relay Polarity Control, Auto-Reconnect, Native ESP32 SSL,
- *           EEPROM Storage, Wi-Fi Captive Portal, x4 Encoder, Relay Interlocks
+ * Features: Mandatory 3-Second (3000ms) Direction Reversal Deadtime Delay,
+ *           Interlocked Dual-Relay Protection, Closed-Loop Encoder Target Stopping
  * ======================================================================================
  */
 
@@ -337,6 +337,7 @@ void IRAM_ATTR handleEncoderISR()
 // RELAY CONTROL & SOFTWARE INTERLOCKS
 // ==========================================
 void setRelayOutputs(bool openOn, bool closeOn) {
+    // HARDWARE & SOFTWARE INTERLOCK: Both relays MUST NEVER turn on at the same time!
     if (openOn && closeOn) {
         digitalWrite(RELAY_OPEN_PIN, RELAY_OPEN_STATE_OFF);
         digitalWrite(RELAY_CLOSE_PIN, RELAY_CLOSE_STATE_OFF);
@@ -355,10 +356,10 @@ void setRelayOutputs(bool openOn, bool closeOn) {
 
 void safeStopMotor() {
     setRelayOutputs(false, false);
+    stateChangeTime = millis(); // Record exact timestamp when relays de-energized
     if (currentMotorState != MOTOR_FAULT) {
         currentMotorState = MOTOR_STOPPED;
     }
-    pendingMotorState = MOTOR_STOPPED;
 }
 
 void triggerFault(String reason) {
@@ -396,10 +397,6 @@ int32_t calculateTargetCount(int percent) {
 // ==========================================
 void requestMotorMovement(MotorState desiredState) {
     if (isFaulted) return;
-    if (!isCalibrated && desiredState != MOTOR_HOMING) {
-        Serial.println("[REJECTED] Position unvalidated after reset. Run START_HOMING first.");
-        return;
-    }
     if (desiredState == currentMotorState) return;
 
     if (desiredState == MOTOR_STOPPED) {
@@ -408,11 +405,16 @@ void requestMotorMovement(MotorState desiredState) {
         return;
     }
 
+    // Direction Reversal or Movement Request:
+    // If reversing direction OR if 3 seconds have not elapsed since last relay turned OFF,
+    // enforce mandatory 3-second safety pause before turning on the new relay!
     if ((currentMotorState == MOTOR_OPENING && desiredState == MOTOR_CLOSING) ||
-        (currentMotorState == MOTOR_CLOSING && desiredState == MOTOR_OPENING)) {
+        (currentMotorState == MOTOR_CLOSING && desiredState == MOTOR_OPENING) ||
+        (currentMotorState == MOTOR_STOPPED && stateChangeTime > 0 && (millis() - stateChangeTime < MOTOR_DEAD_TIME_MS))) {
         safeStopMotor();
         pendingMotorState = desiredState;
-        stateChangeTime = millis();
+        Serial.printf("[SAFETY INTERLOCK] Reversing direction. Enforcing 3-second safety pause before energizing %s...\n",
+                      desiredState == MOTOR_OPENING ? "Relay 1 (P25 - OPEN)" : "Relay 2 (P26 - CLOSE)");
         return;
     }
 
@@ -429,8 +431,10 @@ void executeStateTransition(MotorState nextState) {
 
     if (nextState == MOTOR_OPENING) {
         setRelayOutputs(true, false);
+        Serial.println("[RELAY 1 ON] Relay 1 (P25 - OPEN) energized!");
     } else if (nextState == MOTOR_CLOSING || nextState == MOTOR_HOMING) {
         setRelayOutputs(false, true);
+        Serial.println("[RELAY 2 ON] Relay 2 (P26 - CLOSE) energized!");
     }
     sendStatusUpdate();
 }
@@ -628,13 +632,13 @@ void checkSafetyAndLimits() {
     if (currentMotorState == MOTOR_OPENING) {
         if (encoderCount >= targetEncoderCount - POSITION_TOLERANCE - MOTOR_OVERSHOOT_COMPENSATION) {
             safeStopMotor();
-            Serial.printf("[TARGET REACHED] Position = %d%% (Encoder: %d)\n", targetPositionPercent, (int)encoderCount);
+            Serial.printf("[TARGET REACHED] Position = %d%% (Encoder: %d) -> Relay 1 (P25) OFF!\n", targetPositionPercent, (int)encoderCount);
             sendStatusUpdate();
         }
     } else if (currentMotorState == MOTOR_CLOSING) {
         if (encoderCount <= targetEncoderCount + POSITION_TOLERANCE + MOTOR_OVERSHOOT_COMPENSATION) {
             safeStopMotor();
-            Serial.printf("[TARGET REACHED] Position = %d%%\n", targetPositionPercent);
+            Serial.printf("[TARGET REACHED] Position = %d%% -> Relay 2 (P26) OFF!\n", targetPositionPercent);
             sendStatusUpdate();
         }
     }
@@ -782,10 +786,13 @@ void loop() {
         webSocket.loop();
     }
 
+    // Process pending direction change after mandatory 3-second safety pause
     if (pendingMotorState != MOTOR_STOPPED && currentMotorState == MOTOR_STOPPED) {
         if (millis() - stateChangeTime >= MOTOR_DEAD_TIME_MS) {
             MotorState next = pendingMotorState;
             pendingMotorState = MOTOR_STOPPED;
+            Serial.printf("[SAFETY PAUSE PASSED] 3-second delay complete. Energizing %s!\n",
+                          next == MOTOR_OPENING ? "Relay 1 (P25 - OPEN)" : "Relay 2 (P26 - CLOSE)");
             executeStateTransition(next);
         }
     }
