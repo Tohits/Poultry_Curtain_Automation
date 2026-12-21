@@ -20,17 +20,16 @@
 #define EEPROM_SIZE          512                 // EEPROM memory allocation size
 
 // ==========================================
-// 3. WI-FI & WEBSOCKET DEFAULT SERVER CONFIG (WSS)
+// 3. LOCAL WI-FI & WEBSOCKET SERVER CONFIG (LOCAL LAN)
 // ==========================================
 #define WIFI_RECONNECT_MS   10000               // Wi-Fi reconnection retry interval (ms)
-#define DEFAULT_WS_HOST     "poultry-curtain-automation.onrender.com"
-#define WS_PORT             443
+#define DEFAULT_WS_HOST     "10.76.239.175"     // Local PC IPv4 Address
+#define WS_PORT             10000               // Local Server Port
 #define WS_PATH             "/ws"
-#define WS_USE_SSL          true
+#define WS_USE_SSL          false               // Unencrypted local WebSocket for instant 0ms LAN speed!
 #define NTP_SYNC_TIMEOUT_MS 15000               // NTP time synchronization timeout limit (ms)
 
 // Official ISRG Root X1 X.509 Root CA PEM Certificate (Valid through 2035+)
-// Trust Anchor for Render / Let's Encrypt / Google Trust Services TLS Certificates.
 const char ROOT_CA_PEM[] PROGMEM = R"PEM(
 -----BEGIN CERTIFICATE-----
 MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw
@@ -73,9 +72,8 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 // ==========================================
 // 5. INDEPENDENT RELAY POLARITY CONFIGURATION
 // ==========================================
-// Inverted polarity for Relay 1 (P25) so HIGH outputs de-energize Active-LOW relay module 1
-#define RELAY_OPEN_ACTIVE_LOW    true   // Relay 1 (P25) - Active-LOW (OFF = HIGH / 3.3V)
-#define RELAY_CLOSE_ACTIVE_LOW   false  // Relay 2 (P26) - Active-HIGH (OFF = LOW / 0V)
+#define RELAY_OPEN_ACTIVE_LOW    true   // Relay 1 (P25) - Active-LOW (OFF = HIGH)
+#define RELAY_CLOSE_ACTIVE_LOW   false  // Relay 2 (P26) - Active-HIGH (OFF = LOW)
 
 #define RELAY_OPEN_STATE_ON     (RELAY_OPEN_ACTIVE_LOW ? LOW : HIGH)
 #define RELAY_OPEN_STATE_OFF    (RELAY_OPEN_ACTIVE_LOW ? HIGH : LOW)
