@@ -37,7 +37,7 @@ MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw
 TzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh
 cmNoIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4
 WhcNMzUwNjA0MTEwNDM4WjBPMQswCQYDVQQGEwJVUzEpMCcGA1UEChMHSW50ZXJu
-ZXQgU2VjdXJpdHrgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgIFJvb3QgW
+ZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgIFJvb3QgW
 MTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHM0LzwYtsdAgQnA
 qpjxmIOAXLIwaYM3UCEX7P5p0KhgeF2Z95nC9i207XYgAqQMqmasaY8pXgSe73cO
 CI1Ju1Lps4A7344/aYA8ikMij235ZSOHmgR5f6a84XKA1/j6LJE835A9CchJH32a
@@ -56,9 +56,9 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 // ==========================================
 // 4. HARDWARE PIN ASSIGNMENTS (ESP32-S / ESP32 WROOM-32)
 // ==========================================
-// RELAY OUTPUTS (TWO SINGLE-CHANNEL RELAYS):
-#define RELAY_OPEN_PIN      22  // ESP32 GPIO22 - Control for Contactor KM1 (OPEN)
-#define RELAY_CLOSE_PIN     23  // ESP32 GPIO23 - Control for Contactor KM2 (CLOSE)
+// RELAY OUTPUTS (REMAPPED TO PURE GPIO PINS WITH ZERO PCB PULLUPS):
+#define RELAY_OPEN_PIN      25  // ESP32 GPIO25 (P25) - Pure Output for Relay 1 (OPEN)
+#define RELAY_CLOSE_PIN     26  // ESP32 GPIO26 (P26) - Pure Output for Relay 2 (CLOSE)
 
 // QUADRATURE ROTARY ENCODER INTERRUPT PINS:
 #define ENCODER_A_PIN       18  // ESP32 GPIO18 - Encoder Channel A Interrupt (INPUT_PULLUP)
@@ -73,9 +73,9 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 // ==========================================
 // 5. INDEPENDENT RELAY POLARITY CONFIGURATION
 // ==========================================
-// Set both relay channels to Active-HIGH logic (LOW = OFF / 0V, HIGH = ON / 3.3V)
-#define RELAY_OPEN_ACTIVE_LOW    false  // Relay 1 (P22) - Active-HIGH (OFF = LOW)
-#define RELAY_CLOSE_ACTIVE_LOW   false  // Relay 2 (P23) - Active-HIGH (OFF = LOW)
+// Set both relay channels to Active-LOW logic (HIGH = OFF / 3.3V, LOW = ON / 0V)
+#define RELAY_OPEN_ACTIVE_LOW    true   // Relay 1 (P25) - Active-LOW (OFF = HIGH)
+#define RELAY_CLOSE_ACTIVE_LOW   true   // Relay 2 (P26) - Active-LOW (OFF = HIGH)
 
 #define RELAY_OPEN_STATE_ON     (RELAY_OPEN_ACTIVE_LOW ? LOW : HIGH)
 #define RELAY_OPEN_STATE_OFF    (RELAY_OPEN_ACTIVE_LOW ? HIGH : LOW)
