@@ -11,8 +11,8 @@
  *                  - PIN_CLOSE_LIMIT: ESP32 GPIO33 (NC, Internal Pullup)
  *                  - PIN_OVERLOAD:    ESP32 GPIO27 (NC, Internal Pullup)
  *                  - PIN_ESTOP:       ESP32 GPIO21 (NC, Internal Pullup)
- * Features: Guaranteed WebSocket Connection Initialization, Fail-Closed TLS,
- *           NTP Sync, EEPROM Storage, Wi-Fi Captive Portal, x4 Encoder, Relay Interlocks
+ * Features: Native ESP32 Cloudflare TLS Handshake (beginSSL), Verbose Serial WSS Debugging,
+ *           EEPROM Storage, Wi-Fi Captive Portal, x4 Encoder, Relay Interlocks
  * ======================================================================================
  */
 
@@ -712,7 +712,7 @@ void connectWiFi() {
         }
 #elif defined(ESP32)
         if (WS_USE_SSL) {
-            webSocket.beginSslWithCA(host, WS_PORT, WS_PATH, ROOT_CA_PEM);
+            webSocket.beginSSL(host, WS_PORT, WS_PATH);
         } else {
             webSocket.begin(host, WS_PORT, WS_PATH);
         }
