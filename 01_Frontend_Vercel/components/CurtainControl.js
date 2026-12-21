@@ -63,7 +63,7 @@ export default function CurtainControl() {
         setLoginError(data.message || 'Invalid password');
       }
     } catch (err) {
-      setLoginError('Network error connecting to backend server');
+      setLoginError('Backend server was waking up from sleep. Please click "Log In to Dashboard" again now.');
     } finally {
       setLoggingIn(false);
     }
