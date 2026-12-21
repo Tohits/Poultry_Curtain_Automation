@@ -73,9 +73,9 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 // ==========================================
 // 5. INDEPENDENT RELAY POLARITY CONFIGURATION
 // ==========================================
-// Active-HIGH logic for both relay channels (LOW = OFF / 0V, HIGH = ON / 3.3V)
-#define RELAY_OPEN_ACTIVE_LOW    false  // Relay 1 (P25) - Active-HIGH (OFF = LOW)
-#define RELAY_CLOSE_ACTIVE_LOW   false  // Relay 2 (P26) - Active-HIGH (OFF = LOW)
+// Inverted polarity for Relay 1 (P25) so HIGH outputs de-energize Active-LOW relay module 1
+#define RELAY_OPEN_ACTIVE_LOW    true   // Relay 1 (P25) - Active-LOW (OFF = HIGH / 3.3V)
+#define RELAY_CLOSE_ACTIVE_LOW   false  // Relay 2 (P26) - Active-HIGH (OFF = LOW / 0V)
 
 #define RELAY_OPEN_STATE_ON     (RELAY_OPEN_ACTIVE_LOW ? LOW : HIGH)
 #define RELAY_OPEN_STATE_OFF    (RELAY_OPEN_ACTIVE_LOW ? HIGH : LOW)
