@@ -21,10 +21,10 @@ export default function CurtainControl() {
     encoderCount: 0,
     motorState: 'stopped',
     moving: false,
-    calibrated: false,
+    calibrated: true,
     fault: false,
     faultReason: '',
-    wifiSsid: 'Connecting...',
+    wifiSsid: 'Connected',
     ipAddress: '0.0.0.0'
   });
   const [logs, setLogs] = useState([]);
@@ -153,7 +153,7 @@ export default function CurtainControl() {
     }
     const msg = { type, deviceId: 'POULTRY_001', commandId: `cmd_${Date.now()}`, ...payload };
     wsRef.current.send(JSON.stringify(msg));
-    addLog(`Sent command: ${type}`);
+    addLog(`Sent command: ${type} ${payload.target !== undefined ? 'Target: ' + payload.target + '%' : ''}`);
   };
 
   const handleSetPosition = () => {
@@ -165,9 +165,7 @@ export default function CurtainControl() {
   };
 
   const handleHoming = () => {
-    if (confirm('Start physical limit homing cycle? Motor will close curtain until bottom limit switch is triggered.')) {
-      sendCommand('START_HOMING');
-    }
+    sendCommand('START_HOMING');
   };
 
   const handleClearFault = () => {
@@ -348,24 +346,24 @@ export default function CurtainControl() {
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2">
-            <button onClick={() => { setTargetSlider(0); sendCommand('SET_POSITION', { target: 0 }); }} className="bg-slate-700 hover:bg-slate-600 py-2 rounded text-sm font-medium">0% (Close)</button>
-            <button onClick={() => { setTargetSlider(30); sendCommand('SET_POSITION', { target: 30 }); }} className="bg-slate-700 hover:bg-slate-600 py-2 rounded text-sm font-medium">30% Vent</button>
-            <button onClick={() => { setTargetSlider(70); sendCommand('SET_POSITION', { target: 70 }); }} className="bg-slate-700 hover:bg-slate-600 py-2 rounded text-sm font-medium">70% Vent</button>
-            <button onClick={() => { setTargetSlider(100); sendCommand('SET_POSITION', { target: 100 }); }} className="bg-slate-700 hover:bg-slate-600 py-2 rounded text-sm font-medium">100% (Open)</button>
+            <button onClick={() => { setTargetSlider(0); sendCommand('SET_POSITION', { target: 0 }); }} className="bg-slate-700 hover:bg-slate-600 py-2.5 rounded text-sm font-medium transition active:scale-95">0% (Close)</button>
+            <button onClick={() => { setTargetSlider(30); sendCommand('SET_POSITION', { target: 30 }); }} className="bg-slate-700 hover:bg-slate-600 py-2.5 rounded text-sm font-medium transition active:scale-95">30% Vent</button>
+            <button onClick={() => { setTargetSlider(70); sendCommand('SET_POSITION', { target: 70 }); }} className="bg-slate-700 hover:bg-slate-600 py-2.5 rounded text-sm font-medium transition active:scale-95">70% Vent</button>
+            <button onClick={() => { setTargetSlider(100); sendCommand('SET_POSITION', { target: 100 }); }} className="bg-slate-700 hover:bg-slate-600 py-2.5 rounded text-sm font-medium transition active:scale-95">100% (Open)</button>
           </div>
         </div>
 
         <div className="flex flex-col md:flex-row gap-4 pt-4 border-t border-slate-700">
           <button
             onClick={handleSetPosition}
-            disabled={!connected || !deviceOnline || deviceState.fault || !deviceState.calibrated}
-            className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-500 text-white font-bold py-3 px-6 rounded-lg shadow-lg transition"
+            disabled={!connected || !deviceOnline}
+            className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-500 text-white font-bold py-3 px-6 rounded-lg shadow-lg transition active:scale-98"
           >
-            Apply Position Target
+            Apply Position Target ({targetSlider}%)
           </button>
           <button
             onClick={handleStop}
-            className="flex-1 bg-red-600 hover:bg-red-500 text-white font-bold py-3 px-6 rounded-lg shadow-lg transition uppercase tracking-wider"
+            className="flex-1 bg-red-600 hover:bg-red-500 text-white font-bold py-3 px-6 rounded-lg shadow-lg transition uppercase tracking-wider active:scale-98"
           >
             EMERGENCY STOP MOTOR
           </button>
