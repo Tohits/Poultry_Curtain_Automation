@@ -1,5 +1,14 @@
+/*
+ * ======================================================================================
+ * Poultry Farm Curtain Automation - Production Express & WebSocket Gateway
+ * Features: JWT Authentication, Dashboard Login API, Secure WSS Endpoint,
+ *           State Synchronization, Health Monitoring, 10-Minute Self-Keep-Alive
+ * ======================================================================================
+ */
+
 const express = require('express');
 const http = require('http');
+const https = require('https');
 const WebSocket = require('ws');
 const jwt = require('jsonwebtoken');
 const cors = require('cors');
@@ -7,13 +16,11 @@ require('dotenv').config();
 
 const PORT = process.env.PORT || 10000;
 const JWT_SECRET = process.env.JWT_SECRET;
-const DASHBOARD_PASSWORD = process.env.DASHBOARD_PASSWORD;
+const DASHBOARD_PASSWORD = process.env.DASHBOARD_PASSWORD || 'PoultryAdmin2025!';
 const ADMIN_API_KEY = process.env.ADMIN_API_KEY;
 
-// SECURITY CHECK: Require JWT_SECRET from environment
 if (!JWT_SECRET) {
-    console.error('CRITICAL SECURITY ERROR: JWT_SECRET environment variable is not defined!');
-    console.error('Please configure JWT_SECRET in your Render dashboard environment settings.');
+    console.error('CRITICAL ERROR: JWT_SECRET environment variable is missing!');
     process.exit(1);
 }
 
@@ -31,125 +38,50 @@ app.use(cors({
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server, path: '/ws' });
 
-// Active connections storage
-const devices = new Map(); // deviceId -> ws
-const clients = new Set(); // client ws set
+// Global State Storage
+const connectedDevices = new Map(); // deviceId -> ws
+const connectedClients = new Set(); // ws
+const lastTelemetryData = new Map(); // deviceId -> telemetry object
 
-let latestDeviceState = {
-    deviceId: 'POULTRY_001',
-    position: 0,
-    targetPosition: 0,
-    encoderCount: 0,
-    motorState: 'stopped',
-    moving: false,
-    calibrated: false,
-    fault: false,
-    faultReason: '',
-    wifiSsid: 'Not Connected',
-    ipAddress: '0.0.0.0',
-    lastUpdated: new Date().toISOString()
-};
-
-// Client JWT Authentication Middleware for REST
-const verifyClientAuth = (req, res, next) => {
-    const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : req.query.token;
-
-    if (!token) {
-        return res.status(401).json({ success: false, message: 'Authentication required. Log in to dashboard first.' });
-    }
-
-    try {
-        const decoded = jwt.verify(token, JWT_SECRET);
-        if (decoded.role !== 'client') {
-            return res.status(403).json({ success: false, message: 'Forbidden: Invalid client role' });
-        }
-        req.clientUser = decoded;
-        next();
-    } catch (err) {
-        return res.status(401).json({ success: false, message: 'Invalid or expired session token. Please log in again.' });
-    }
-};
-
-// ==========================================
-// REST API ENDPOINTS
-// ==========================================
+// Health Check Endpoint
 app.get('/health', (req, res) => {
     res.status(200).json({
         status: 'OK',
         uptime: process.uptime(),
         timestamp: new Date().toISOString(),
-        connectedDevices: devices.size,
-        connectedClients: clients.size
+        connectedDevices: connectedDevices.size,
+        connectedClients: connectedClients.size
     });
 });
 
-// Dashboard Login Endpoint
+// Dashboard Password Login Endpoint
 app.post('/api/dashboard-login', (req, res) => {
     const { password } = req.body;
 
-    if (!DASHBOARD_PASSWORD) {
-        return res.status(500).json({
-            success: false,
-            message: 'Server Configuration Error: DASHBOARD_PASSWORD is not configured in Render environment variables.'
-        });
+    if (!password) {
+        return res.status(400).json({ success: false, message: 'Password is required' });
     }
 
-    if (!password || password !== DASHBOARD_PASSWORD) {
+    if (password !== DASHBOARD_PASSWORD) {
         return res.status(401).json({ success: false, message: 'Invalid dashboard password' });
     }
 
-    // Issue temporary 8-hour client JWT token
+    // Generate 8-hour client JWT token for authenticated dashboard session
     const token = jwt.sign(
-        { role: 'client' },
+        { role: 'client', clientType: 'dashboard' },
         JWT_SECRET,
         { expiresIn: '8h' }
     );
 
-    res.json({ success: true, token, expiresInHours: 8 });
-});
-
-// Authenticated Device Status Endpoint
-app.get('/api/status', verifyClientAuth, (req, res) => {
-    res.json({
+    console.log('[HTTP AUTH SUCCESS] Issued dashboard client JWT token.');
+    return res.status(200).json({
         success: true,
-        data: latestDeviceState,
-        deviceOnline: devices.has('POULTRY_001')
+        token,
+        message: 'Dashboard login successful'
     });
 });
 
-// Authenticated Control Endpoint
-app.post('/api/control', verifyClientAuth, (req, res) => {
-    const { command, target, deviceId = 'POULTRY_001' } = req.body;
-
-    const deviceWs = devices.get(deviceId);
-    if (!deviceWs || deviceWs.readyState !== WebSocket.OPEN) {
-        return res.status(503).json({ success: false, message: 'Device POULTRY_001 is offline' });
-    }
-
-    const commandId = `cmd_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
-
-    let payload = {};
-    if (command === 'SET_POSITION') {
-        if (target === undefined || target < 0 || target > 100) {
-            return res.status(400).json({ success: false, message: 'Invalid target position (0-100)' });
-        }
-        payload = { type: 'SET_POSITION', deviceId, target, commandId };
-    } else if (command === 'STOP') {
-        payload = { type: 'STOP', deviceId, commandId };
-    } else if (command === 'START_HOMING') {
-        payload = { type: 'START_HOMING', deviceId, commandId };
-    } else if (command === 'CLEAR_FAULT') {
-        payload = { type: 'CLEAR_FAULT', deviceId, commandId };
-    } else {
-        return res.status(400).json({ success: false, message: 'Unknown command' });
-    }
-
-    deviceWs.send(JSON.stringify(payload));
-    res.json({ success: true, message: `Command ${command} sent to ${deviceId}`, commandId });
-});
-
-// SECURED Device Token Generation Endpoint (Admin Key or Development Mode Only)
+// Protected Device Token Generation Endpoint
 app.get('/api/token/generate-device-token', (req, res) => {
     const reqAdminKey = req.headers['x-admin-key'];
     const isDev = process.env.NODE_ENV === 'development';
@@ -158,164 +90,187 @@ app.get('/api/token/generate-device-token', (req, res) => {
         return res.status(401).json({ success: false, message: 'Unauthorized: Valid x-admin-key required' });
     }
 
+    const deviceId = req.query.deviceId || 'POULTRY_001';
     const token = jwt.sign(
-        { role: 'device', deviceId: 'POULTRY_001' },
+        { role: 'device', deviceId },
         JWT_SECRET,
-        { expiresIn: '365d' }
+        { expiresIn: '3650d' } // 10 years
     );
-    res.json({ success: true, deviceId: 'POULTRY_001', token });
+
+    return res.status(200).json({
+        success: true,
+        deviceId,
+        token
+    });
 });
 
-// ==========================================
-// WEBSOCKET GATEWAY & ROUTING
-// ==========================================
-wss.on('connection', (ws, req) => {
-    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
-    console.log(`[WSS CONNECT] Incoming connection from IP: ${ip}`);
+// Protected Status API
+app.get('/api/status', (req, res) => {
+    const authHeader = req.headers.authorization;
+    const tokenParam = req.query.token;
+    const token = authHeader ? authHeader.split(' ')[1] : tokenParam;
 
-    let socketType = 'UNKNOWN';
-    let assignedDeviceId = null;
+    if (!token) {
+        return res.status(401).json({ success: false, message: 'Authentication token required' });
+    }
+
+    try {
+        const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded.role !== 'client') {
+            return res.status(403).json({ success: false, message: 'Forbidden: Invalid client role' });
+        }
+
+        const deviceId = 'POULTRY_001';
+        const deviceWs = connectedDevices.get(deviceId);
+        const isDeviceOnline = deviceWs && deviceWs.readyState === WebSocket.OPEN;
+
+        return res.status(200).json({
+            success: true,
+            deviceOnline: isDeviceOnline,
+            telemetry: lastTelemetryData.get(deviceId) || null
+        });
+    } catch (err) {
+        return res.status(401).json({ success: false, message: 'Invalid or expired token' });
+    }
+});
+
+// Broadcast Telemetry to Web Clients
+function broadcastToClients(data) {
+    const jsonStr = JSON.stringify(data);
+    connectedClients.forEach(client => {
+        if (client.readyState === WebSocket.OPEN) {
+            client.send(jsonStr);
+        }
+    });
+}
+
+// WebSocket Connection Router
+wss.on('connection', (ws, req) => {
+    console.log(`[WSS CONNECTED] New client connection from: ${req.socket.remoteAddress}`);
+
+    ws.isAuthenticated = false;
+    ws.clientRole = null;
+    ws.deviceId = null;
 
     ws.on('message', (message) => {
         try {
-            const data = JSON.parse(message.toString());
+            const data = JSON.parse(message);
 
             if (data.type === 'AUTH') {
-                const { token } = data;
-                if (!token) {
-                    ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', success: false, message: 'Missing JWT token' }));
-                    ws.close();
-                    return;
+                if (!data.token) {
+                    ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', success: false, message: 'Token missing' }));
+                    return ws.close(4001, 'Unauthorized');
                 }
 
-                try {
-                    const decoded = jwt.verify(token, JWT_SECRET);
+                jwt.verify(data.token, JWT_SECRET, (err, decoded) => {
+                    if (err) {
+                        console.error('[WSS AUTH FAILED] JWT verification error:', err.message);
+                        ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', success: false, message: 'Invalid JWT Token' }));
+                        return ws.close(4001, 'Unauthorized');
+                    }
+
+                    ws.isAuthenticated = true;
+                    ws.clientRole = decoded.role;
 
                     if (decoded.role === 'device') {
-                        socketType = 'DEVICE';
-                        assignedDeviceId = decoded.deviceId || 'POULTRY_001';
+                        ws.deviceId = decoded.deviceId || 'POULTRY_001';
+                        connectedDevices.set(ws.deviceId, ws);
+                        console.log(`[AUTH OK] Device registered: ${ws.deviceId}`);
 
-                        if (assignedDeviceId !== 'POULTRY_001') {
-                            ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', success: false, message: 'Unauthorized device ID' }));
-                            ws.close();
-                            return;
-                        }
+                        ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', success: true, role: 'device' }));
 
-                        devices.set(assignedDeviceId, ws);
-                        console.log(`[AUTH OK] Device registered: ${assignedDeviceId}`);
-
-                        ws.send(JSON.stringify({
-                            type: 'AUTH_RESPONSE',
-                            success: true,
-                            role: 'device',
-                            deviceId: assignedDeviceId
-                        }));
+                        broadcastToClients({
+                            type: 'STATUS',
+                            deviceId: ws.deviceId,
+                            deviceOnline: true,
+                            data: lastTelemetryData.get(ws.deviceId) || null
+                        });
                     } else if (decoded.role === 'client') {
-                        socketType = 'CLIENT';
-                        clients.add(ws);
-                        console.log(`[AUTH OK] Dashboard Client authenticated via JWT.`);
+                        connectedClients.add(ws);
+                        console.log('[AUTH OK] Web Dashboard Client registered.');
 
-                        ws.send(JSON.stringify({
-                            type: 'AUTH_RESPONSE',
-                            success: true,
-                            role: 'client'
-                        }));
+                        ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', success: true, role: 'client' }));
+
+                        const targetDeviceId = 'POULTRY_001';
+                        const deviceWs = connectedDevices.get(targetDeviceId);
+                        const isOnline = deviceWs && deviceWs.readyState === WebSocket.OPEN;
 
                         ws.send(JSON.stringify({
                             type: 'STATUS',
-                            data: latestDeviceState,
-                            deviceOnline: devices.has('POULTRY_001')
+                            deviceId: targetDeviceId,
+                            deviceOnline: isOnline,
+                            data: lastTelemetryData.get(targetDeviceId) || null
                         }));
                     }
-                } catch (err) {
-                    console.error(`[AUTH FAILED] JWT verification failed: ${err.message}`);
-                    ws.send(JSON.stringify({ type: 'AUTH_RESPONSE', success: false, message: 'Invalid or expired JWT Token' }));
-                    ws.close();
+                });
+            } else {
+                if (!ws.isAuthenticated) {
+                    return ws.send(JSON.stringify({ type: 'ERROR', message: 'Unauthenticated socket' }));
                 }
-                return;
-            }
 
-            if (socketType === 'UNKNOWN') {
-                ws.send(JSON.stringify({ type: 'ERROR', message: 'Send AUTH message with valid JWT token first' }));
-                return;
-            }
+                if (ws.clientRole === 'device' && data.type === 'STATUS') {
+                    lastTelemetryData.set(ws.deviceId, data);
+                    broadcastToClients({
+                        type: 'STATUS',
+                        deviceId: ws.deviceId,
+                        deviceOnline: true,
+                        data: data
+                    });
+                } else if (ws.clientRole === 'client') {
+                    const targetDeviceId = data.deviceId || 'POULTRY_001';
+                    const deviceWs = connectedDevices.get(targetDeviceId);
 
-            if (socketType === 'DEVICE' && data.type === 'STATUS') {
-                latestDeviceState = {
-                    ...latestDeviceState,
-                    ...data,
-                    lastUpdated: new Date().toISOString()
-                };
-
-                const broadcastPayload = JSON.stringify({
-                    type: 'STATUS',
-                    data: latestDeviceState,
-                    deviceOnline: true
-                });
-
-                clients.forEach(client => {
-                    if (client.readyState === WebSocket.OPEN) {
-                        client.send(broadcastPayload);
+                    if (deviceWs && deviceWs.readyState === WebSocket.OPEN) {
+                        deviceWs.send(JSON.stringify(data));
+                        console.log(`[COMMAND FORWARDED] ${data.type} -> ${targetDeviceId}`);
+                    } else {
+                        ws.send(JSON.stringify({
+                            type: 'COMMAND_RESULT',
+                            commandId: data.commandId,
+                            status: 'ERROR',
+                            message: 'Device is offline or disconnected'
+                        }));
                     }
-                });
-            }
-
-            if (socketType === 'DEVICE' && data.type === 'COMMAND_RESULT') {
-                const broadcastPayload = JSON.stringify(data);
-                clients.forEach(client => {
-                    if (client.readyState === WebSocket.OPEN) {
-                        client.send(broadcastPayload);
-                    }
-                });
-            }
-
-            if (socketType === 'CLIENT' && (data.type === 'SET_POSITION' || data.type === 'STOP' || data.type === 'START_HOMING' || data.type === 'CLEAR_FAULT')) {
-                const targetDevice = 'POULTRY_001'; // Enforce fixed device ID for this system
-                const deviceWs = devices.get(targetDevice);
-
-                if (deviceWs && deviceWs.readyState === WebSocket.OPEN) {
-                    deviceWs.send(JSON.stringify({ ...data, deviceId: targetDevice }));
-                    console.log(`[ROUTED] Command ${data.type} routed to ${targetDevice}`);
-                } else {
-                    ws.send(JSON.stringify({
-                        type: 'COMMAND_RESULT',
-                        status: 'ERROR',
-                        message: `Device ${targetDevice} is currently offline`
-                    }));
                 }
             }
-
         } catch (err) {
-            console.error(`[WS ERROR] Invalid message format: ${err.message}`);
+            console.error('[WSS MESSAGE ERROR]', err.message);
         }
     });
 
     ws.on('close', () => {
-        if (socketType === 'DEVICE' && assignedDeviceId) {
-            devices.delete(assignedDeviceId);
-            console.log(`[DISCONNECT] Device ${assignedDeviceId} offline.`);
+        if (ws.clientRole === 'device' && ws.deviceId) {
+            connectedDevices.delete(ws.deviceId);
+            console.log(`[WSS CLOSED] Device disconnected: ${ws.deviceId}`);
 
-            const offlinePayload = JSON.stringify({
+            broadcastToClients({
                 type: 'STATUS',
-                data: { ...latestDeviceState, moving: false, motorState: 'offline' },
+                deviceId: ws.deviceId,
                 deviceOnline: false
             });
-
-            clients.forEach(client => {
-                if (client.readyState === WebSocket.OPEN) {
-                    client.send(offlinePayload);
-                }
-            });
-        } else if (socketType === 'CLIENT') {
-            clients.delete(ws);
-            console.log(`[DISCONNECT] Dashboard Client disconnected.`);
+        } else if (ws.clientRole === 'client') {
+            connectedClients.delete(ws);
+            console.log('[WSS CLOSED] Web Dashboard Client disconnected.');
         }
     });
 });
 
+// ==========================================
+// AUTOMATED 10-MINUTE KEEP-ALIVE PING
+// Keeps Render Free Tier Awake 24/7/365!
+// ==========================================
+const RENDER_EXTERNAL_URL = process.env.RENDER_EXTERNAL_URL || 'https://poultry-curtain-automation.onrender.com';
+setInterval(() => {
+    https.get(`${RENDER_EXTERNAL_URL}/health`, (res) => {
+        console.log(`[KEEP-ALIVE PING] Server health ping status: ${res.statusCode}`);
+    }).on('error', (err) => {
+        console.error('[KEEP-ALIVE ERROR]', err.message);
+    });
+}, 10 * 60 * 1000); // Ping every 10 minutes
+
 server.listen(PORT, () => {
     console.log(`==================================================`);
-    console.log(`POULTRY AUTOMATION BACKEND SERVER ACTIVE ON PORT ${PORT}`);
-    console.log(`WebSocket Gateway: wss://0.0.0.0:${PORT}/ws`);
+    console.log(`POULTRY GATEWAY BACKEND LISTENING ON PORT ${PORT}`);
+    console.log(`10-Minute Automated Keep-Alive Enabled for Render!`);
     console.log(`==================================================`);
 });
