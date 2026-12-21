@@ -8,9 +8,8 @@
 // ==========================================
 #define DEVICE_ID           "POULTRY_001"
 
-// Device JWT Token (Pre-generated for device POULTRY_001)
-// Note: Configured dynamically via Captive Portal (http://192.168.4.1) or local setup
-#define DEFAULT_JWT_TOKEN   "CONFIGURED_VIA_CAPTIVE_PORTAL"
+// Pre-generated Device JWT Token signed by server secret
+#define DEFAULT_JWT_TOKEN   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiZGV2aWNlIiwiZGV2aWNlSWQiOiJQT1VMVFJZXzAwMSJ9.tYua_GVTGrdp6QVDJOnK1D6SmsjTs5i42TzhYq3ESk8"
 
 // ==========================================
 // 2. CAPTIVE PORTAL ACCESS POINT CONFIG
