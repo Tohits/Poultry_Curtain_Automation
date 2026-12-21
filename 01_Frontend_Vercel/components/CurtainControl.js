@@ -238,7 +238,7 @@ export default function CurtainControl() {
           </div>
           <div className="flex items-center gap-2 border-l border-slate-700 pl-3">
             <span className={`w-3 h-3 rounded-full ${deviceOnline ? 'bg-blue-500 animate-pulse' : 'bg-amber-500'}`}></span>
-            <span className="text-xs font-semibold uppercase tracking-wider">{deviceOnline ? 'NodeMCU Active' : 'NodeMCU Offline'}</span>
+            <span className="text-xs font-semibold uppercase tracking-wider">{deviceOnline ? 'ESP Active' : 'ESP Offline'}</span>
           </div>
           <button
             onClick={handleLogout}
