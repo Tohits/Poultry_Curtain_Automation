@@ -11,8 +11,8 @@
  *                  - PIN_CLOSE_LIMIT: ESP32 GPIO33 (NC, Internal Pullup)
  *                  - PIN_OVERLOAD:    ESP32 GPIO27 (NC, Internal Pullup)
  *                  - PIN_ESTOP:       ESP32 GPIO21 (NC, Internal Pullup)
- * Features: Native ESP32 Cloudflare TLS Handshake (beginSSL), Verbose Serial WSS Debugging,
- *           EEPROM Storage, Wi-Fi Captive Portal, x4 Encoder, Relay Interlocks
+ * Features: Infinite Wi-Fi Auto-Reconnect Retry Engine (WiFi.setAutoReconnect),
+ *           Native ESP32 Cloudflare TLS Handshake, EEPROM, Captive Portal, x4 Encoder
  * ======================================================================================
  */
 
@@ -669,6 +669,9 @@ void checkSafetyAndLimits() {
     }
 }
 
+// ==========================================
+// INFINITE WI-FI AUTO-RECONNECT ENGINE
+// ==========================================
 void connectWiFi() {
     if (captivePortalActive) return;
 
@@ -683,8 +686,9 @@ void connectWiFi() {
 
         if (millis() - lastWiFiCheckTime > WIFI_RECONNECT_MS) {
             lastWiFiCheckTime = millis();
-            Serial.printf("[Wi-Fi] Attempting connection to saved SSID: %s...\n", sysConfig.wifi_ssid);
+            Serial.printf("[Wi-Fi AUTO-RETRY] Connection lost/disconnected. Retrying Wi-Fi SSID: %s...\n", sysConfig.wifi_ssid);
             WiFi.mode(WIFI_STA);
+            WiFi.setAutoReconnect(true); // Hardware background auto-reconnect engine
             WiFi.begin(sysConfig.wifi_ssid, sysConfig.wifi_password);
         }
         return;
@@ -753,6 +757,8 @@ void setup() {
 
     attachInterrupt(digitalPinToInterrupt(ENCODER_A_PIN), handleEncoderISR, CHANGE);
     attachInterrupt(digitalPinToInterrupt(ENCODER_B_PIN), handleEncoderISR, CHANGE);
+
+    WiFi.setAutoReconnect(true); // Enable Hardware Background Auto-Reconnect Engine
 
 #if defined(ESP8266)
     WiFi.hostname(DEVICE_ID);
