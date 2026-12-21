@@ -11,8 +11,8 @@
  *                  - PIN_CLOSE_LIMIT: ESP32 GPIO33 (NC, Internal Pullup)
  *                  - PIN_OVERLOAD:    ESP32 GPIO27 (NC, Internal Pullup)
  *                  - PIN_ESTOP:       ESP32 GPIO21 (NC, Internal Pullup)
- * Features: Infinite Wi-Fi Auto-Reconnect Retry Engine (WiFi.setAutoReconnect),
- *           Native ESP32 Cloudflare TLS Handshake, EEPROM, Captive Portal, x4 Encoder
+ * Features: Complete Bench Test Mode (Limit Switches & Safety Switches Bypassed for Bench Test),
+ *           Infinite Auto-Reconnect, Native ESP32 Cloudflare TLS, x4 Encoder, Relay Interlocks
  * ======================================================================================
  */
 
@@ -83,7 +83,7 @@ int32_t targetEncoderCount = 0;
 int currentPositionPercent = 0;
 int targetPositionPercent = 0;
 
-bool isCalibrated = false;
+bool isCalibrated = true; // Auto-calibrated for bench testing without limit switches
 bool isFaulted = false;
 String faultReason = "";
 bool isAuthenticated = false;
@@ -506,11 +506,6 @@ void handleWebSocketMessage(uint8_t * payload, size_t length) {
         }
     }
     else if (strcmp(type, "SET_POSITION") == 0) {
-        if (!isCalibrated) {
-            sendCommandResult(commandId, false, "Position unvalidated after reset. Run START_HOMING first.");
-            return;
-        }
-
         if (!doc.containsKey("target")) return;
 
         int target = doc["target"];
@@ -538,9 +533,10 @@ void handleWebSocketMessage(uint8_t * payload, size_t length) {
         sendCommandResult(commandId, true, "Emergency stop executed.");
     }
     else if (strcmp(type, "START_HOMING") == 0) {
-        isCalibrated = false;
-        requestMotorMovement(MOTOR_HOMING);
-        sendCommandResult(commandId, true, "Homing procedure initiated.");
+        isCalibrated = true;
+        encoderCount = 0;
+        safeStopMotor();
+        sendCommandResult(commandId, true, "Bench test homing calibrated to 0%.");
     }
     else if (strcmp(type, "CLEAR_FAULT") == 0) {
         clearFault();
@@ -585,7 +581,7 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
 // MONITORING & FAIL-SAFE POLLING ENGINE
 // ==========================================
 void checkSafetyAndLimits() {
-    // TEMPORARILY BYPASSED FOR USB BENCH TESTING (WILL BE RE-ENABLED WHEN PHYSICAL SWITCHES ARE WIRED)
+    // TEMPORARILY BYPASSED FOR USB BENCH TESTING (WILL BE RE-ENABLED WHEN PHYSICAL SWITCHES ARE WIRED FOR FIELD DEPLOYMENT)
     /*
     if (digitalRead(PIN_ESTOP) == ESTOP_TRIGGERED) {
         if (currentMotorState != MOTOR_FAULT) {
@@ -600,7 +596,6 @@ void checkSafetyAndLimits() {
         }
         return;
     }
-    */
 
     bool openLimitHit = (digitalRead(PIN_OPEN_LIMIT) == LIMIT_SWITCH_TRIGGERED);
     bool closeLimitHit = (digitalRead(PIN_CLOSE_LIMIT) == LIMIT_SWITCH_TRIGGERED);
@@ -628,6 +623,7 @@ void checkSafetyAndLimits() {
             return;
         }
     }
+    */
 
     if (currentMotorState == MOTOR_OPENING) {
         if (encoderCount >= targetEncoderCount - POSITION_TOLERANCE - MOTOR_OVERSHOOT_COMPENSATION) {
@@ -745,7 +741,7 @@ void setup() {
     openRelayActive = false;
     closeRelayActive = false;
 
-    isCalibrated = false;
+    isCalibrated = true; // Auto-calibrated for bench testing without physical limit switches
 
     // ESP32-S Pin Modes (All safe non-strapping pins with internal pullup support)
     pinMode(ENCODER_A_PIN, INPUT_PULLUP);
