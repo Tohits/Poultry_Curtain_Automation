@@ -37,7 +37,7 @@ MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw
 TzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh
 cmNoIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4
 WhcNMzUwNjA0MTEwNDM4WjBPMQswCQYDVQQGEwJVUzEpMCcGA1UEChMHSW50ZXJu
-ZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBY
+ZXQgU2VjdXJpdHrgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgIFJvb3QgW
 MTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHM0LzwYtsdAgQnA
 qpjxmIOAXLIwaYM3UCEX7P5p0KhgeF2Z95nC9i207XYgAqQMqmasaY8pXgSe73cO
 CI1Ju1Lps4A7344/aYA8ikMij235ZSOHmgR5f6a84XKA1/j6LJE835A9CchJH32a
@@ -73,9 +73,9 @@ Y2N048a1b248a011a0X053+L8mBPlqL1e8A15/88a248a0a1b248a011a02/a0a
 // ==========================================
 // 5. INDEPENDENT RELAY POLARITY CONFIGURATION
 // ==========================================
-// Set each relay's active logic polarity independently (true = Active-LOW, false = Active-HIGH)
-#define RELAY_OPEN_ACTIVE_LOW    true   // Relay 1 (OPEN) polarity
-#define RELAY_CLOSE_ACTIVE_LOW   false  // Relay 2 (CLOSE) polarity
+// Set both relay channels to Active-HIGH logic (LOW = OFF / 0V, HIGH = ON / 3.3V)
+#define RELAY_OPEN_ACTIVE_LOW    false  // Relay 1 (P22) - Active-HIGH (OFF = LOW)
+#define RELAY_CLOSE_ACTIVE_LOW   false  // Relay 2 (P23) - Active-HIGH (OFF = LOW)
 
 #define RELAY_OPEN_STATE_ON     (RELAY_OPEN_ACTIVE_LOW ? LOW : HIGH)
 #define RELAY_OPEN_STATE_OFF    (RELAY_OPEN_ACTIVE_LOW ? HIGH : LOW)
