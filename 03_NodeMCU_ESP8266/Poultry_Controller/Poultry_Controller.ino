@@ -11,8 +11,8 @@
  *                  - PIN_CLOSE_LIMIT: ESP32 GPIO33 (NC, Internal Pullup)
  *                  - PIN_OVERLOAD:    ESP32 GPIO27 (NC, Internal Pullup)
  *                  - PIN_ESTOP:       ESP32 GPIO21 (NC, Internal Pullup)
- * Features: Verbose Serial WSS Debugging, Bench Safety Override, Fail-Closed TLS,
- *           NTP Sync, EEPROM Storage, Wi-Fi Captive Portal, x4 Encoder, Relay Interlocks
+ * Features: Bench Test Bypass (E-Stop Bypassed for Initial Online Test),
+ *           Fail-Closed TLS Root CA WSS, NTP Sync, x4 Encoder, Relay Interlocks
  * ======================================================================================
  */
 
@@ -584,9 +584,8 @@ void webSocketEvent(WStype_t type, uint8_t * payload, size_t length) {
 // MONITORING & FAIL-SAFE POLLING ENGINE
 // ==========================================
 void checkSafetyAndLimits() {
-    // FAIL-SAFE NC SWITCH MONITORING:
-    // When no physical buttons/switches are wired to GPIO pins during USB bench testing,
-    // internal pullups keep pins HIGH. We log the warning without stopping WebSocket connection.
+    // TEMPORARILY BYPASSED FOR USB BENCH TESTING (WILL BE RE-ENABLED WHEN PHYSICAL SWITCHES ARE WIRED)
+    /*
     if (digitalRead(PIN_ESTOP) == ESTOP_TRIGGERED) {
         if (currentMotorState != MOTOR_FAULT) {
             triggerFault("EMERGENCY_STOP_BUTTON_PRESSED_OR_WIRE_DISCONNECTED");
@@ -600,6 +599,7 @@ void checkSafetyAndLimits() {
         }
         return;
     }
+    */
 
     bool openLimitHit = (digitalRead(PIN_OPEN_LIMIT) == LIMIT_SWITCH_TRIGGERED);
     bool closeLimitHit = (digitalRead(PIN_CLOSE_LIMIT) == LIMIT_SWITCH_TRIGGERED);
