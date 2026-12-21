@@ -16,7 +16,7 @@
 // 2. CAPTIVE PORTAL ACCESS POINT CONFIG
 // ==========================================
 #define DEFAULT_AP_SSID_BASE "Poultry-Curtain-AP-"
-#define DEFAULT_AP_PASSWORD  "12345678"          // Setup Access Point WPA2 Password
+#define DEFAULT_AP_PASSWORD  NULL                // OPEN / Passwordless Setup Access Point
 #define AP_CONNECT_TIMEOUT   25000               // Timeout trying to connect to saved Wi-Fi before opening AP (ms)
 #define EEPROM_SIZE          512                 // EEPROM memory allocation size
 

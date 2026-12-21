@@ -11,8 +11,8 @@
  *                  - PIN_CLOSE_LIMIT: ESP32 GPIO33 (NC, Internal Pullup)
  *                  - PIN_OVERLOAD:    ESP32 GPIO27 (NC, Internal Pullup)
  *                  - PIN_ESTOP:       ESP32 GPIO21 (NC, Internal Pullup)
- * Features: Fail-Closed TLS X.509 Root CA WSS (beginSslWithCA), NTP Time Sync,
- *           EEPROM Storage, Wi-Fi Captive Portal, x4 Quadrature Encoder, Relay Interlocks
+ * Features: OPEN (Passwordless) Wi-Fi Access Point Setup, Fail-Closed TLS Root CA WSS,
+ *           NTP Time Sync, EEPROM Storage, Wi-Fi Captive Portal, x4 Encoder, Relay Interlocks
  * ======================================================================================
  */
 
@@ -106,7 +106,7 @@ void loadEEPROMConfig() {
     EEPROM.get(0, sysConfig);
 
     if (sysConfig.magic != 0x42) {
-        Serial.println("[EEPROM] Initializing new device security parameters...");
+        Serial.println("[EEPROM] Initializing device configuration...");
 
 #if defined(ESP8266)
         uint32_t chipId = ESP.getChipId();
@@ -114,7 +114,7 @@ void loadEEPROMConfig() {
         uint32_t chipId = (uint32_t)ESP.getEfuseMac();
 #endif
         snprintf(sysConfig.ap_ssid, sizeof(sysConfig.ap_ssid), "Poultry-AP-%06X", chipId & 0xFFFFFF);
-        strncpy(sysConfig.ap_password, DEFAULT_AP_PASSWORD, sizeof(sysConfig.ap_password));
+        strncpy(sysConfig.ap_password, "", sizeof(sysConfig.ap_password));
 
         strncpy(sysConfig.wifi_ssid, "", sizeof(sysConfig.wifi_ssid));
         strncpy(sysConfig.wifi_password, "", sizeof(sysConfig.wifi_password));
@@ -124,14 +124,11 @@ void loadEEPROMConfig() {
         sysConfig.magic = 0x42;
         EEPROM.put(0, sysConfig);
         EEPROM.commit();
-
-        Serial.printf("  AP SSID: %s\n", sysConfig.ap_ssid);
-        Serial.printf("  AP Password: %s\n", sysConfig.ap_password);
     } else {
         Serial.println("[EEPROM] Loaded valid settings from flash memory.");
         Serial.printf("  SSID: %s\n", sysConfig.wifi_ssid);
         Serial.printf("  WS Host: %s\n", sysConfig.ws_host);
-        Serial.printf("  AP SSID: %s\n", sysConfig.ap_ssid);
+        Serial.printf("  AP SSID: %s (OPEN / Passwordless)\n", sysConfig.ap_ssid);
     }
 }
 
@@ -263,9 +260,11 @@ void handlePortalReset() {
 }
 
 void startCaptivePortal() {
-    Serial.println("\n[CAPTIVE PORTAL] Launching Access Point mode...");
+    Serial.println("\n[CAPTIVE PORTAL] Launching OPEN (Passwordless) Access Point mode...");
     WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP(sysConfig.ap_ssid, sysConfig.ap_password);
+
+    // Launch OPEN (Passwordless) Access Point
+    WiFi.softAP(sysConfig.ap_ssid, NULL);
 
     IPAddress apIP(192, 168, 4, 1);
     IPAddress netMsk(255, 255, 255, 0);
@@ -288,8 +287,8 @@ void startCaptivePortal() {
     captivePortalStartTime = millis();
 
     Serial.println("==================================================");
-    Serial.printf("CAPTIVE PORTAL ACTIVE\n");
-    Serial.printf("Wi-Fi SSID: %s\n", sysConfig.ap_ssid);
+    Serial.printf("CAPTIVE PORTAL ACTIVE (OPEN / PASSWORDLESS)\n");
+    Serial.printf("Wi-Fi SSID: %s (No Password Required)\n", sysConfig.ap_ssid);
     Serial.printf("Web Address: http://192.168.4.1\n");
     Serial.println("==================================================");
 }
