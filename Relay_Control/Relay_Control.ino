@@ -5,8 +5,7 @@
  * Relay 1 (OPEN) : Pin P33 (GPIO33 - Active-HIGH: HIGH = ON, LOW = OFF)
  * Relay 2 (CLOSE): Pin P25 (GPIO25 - Active-LOW:  LOW = ON, HIGH = OFF)
  * Encoder Pins   : Pin P18 (CLK) & Pin P19 (DT)
- * Features: Live ESP Online/Offline LWT Status, HiveMQ Cloud TLS (Port 8883),
- *           WiFiManager Captive Portal, Closed-Loop Delta Pulse Target Math (200 Pulses)
+ * Features: Target Pulse Cutoff with Automatic STOP Publish to 'curtain/command'
  * ======================================================================================
  */
 
@@ -27,7 +26,7 @@ const int MQTT_BROKER_PORT = 8883; // TLS Secure Port
 const char* MQTT_USER = "tohits";
 const char* MQTT_PASS = "toh123@TOH";
 
-const char* TOPIC_CONTROL    = "curtain/control";
+const char* TOPIC_COMMAND    = "curtain/command";
 const char* TOPIC_STATUS     = "curtain/status";
 const char* TOPIC_ESP_STATUS = "curtain/esp_status";
 
@@ -43,16 +42,16 @@ WiFiClientSecure espClient;
 PubSubClient client(espClient);
 
 // Closed-Loop Position Variables
-volatile long pulseCount = 0;   // Measured delta pulses for current movement
-long targetPulse = 0;            // Target delta pulses to travel
-int selectedPercent = 0;        // Requested percentage from MQTT
+volatile long pulseCount = 0;   // Measured total cumulative pulses (0 to 200)
+long targetPulse = 0;            // Target pulse count to reach
+int selectedPercent = 0;        // Requested percentage
 int lastKnownPercent = 0;       // Saved settled curtain position percentage
 
 bool motorRunning = false;
-int currentDirection = 0; // 0: Stopped, 1: Fwd (OPEN), 2: Rev (CLOSE)
+int currentDirection = 0; // 0: Stopped, 1: Relay 1 (P33), 2: Relay 2 (P25)
 
 // ==========================================
-// ROTARY ENCODER ISR
+// ROTARY ENCODER ISR WITH STRICT CLAMPING (0-200)
 // ==========================================
 void IRAM_ATTR countPulses() {
   static uint8_t lastState = 0;
@@ -67,19 +66,30 @@ void IRAM_ATTR countPulses() {
   uint8_t currentState = (pinA << 1) | pinB;
 
   if (currentState != lastState) {
-    pulseCount++; // Increment pulse count magnitude
+    if ((lastState == 0b00 && currentState == 0b01) ||
+        (lastState == 0b01 && currentState == 0b11) ||
+        (lastState == 0b11 && currentState == 0b10) ||
+        (lastState == 0b10 && currentState == 0b00)) {
+      if (pulseCount < MAX_PULSES) pulseCount++; // CW (Max 200 pulses)
+    } else if ((lastState == 0b00 && currentState == 0b10) ||
+               (lastState == 0b10 && currentState == 0b11) ||
+               (lastState == 0b11 && currentState == 0b01) ||
+               (lastState == 0b01 && currentState == 0b00)) {
+      if (pulseCount > 0) pulseCount--; // CCW (Min 0 pulses)
+    }
     lastState = currentState;
   }
 }
 
-// Publish Live Telemetry to MQTT
+// Publish Live Status to MQTT
 void publishStatus() {
   if (client.connected()) {
+    int percent = constrain((int)(((float)pulseCount / (float)MAX_PULSES) * 100.0), 0, 100);
     String stateStr = "stopped";
-    if (currentDirection == 1) stateStr = "opening";
-    else if (currentDirection == 2) stateStr = "closing";
+    if (currentDirection == 1) stateStr = "relay1";
+    else if (currentDirection == 2) stateStr = "relay2";
 
-    String payload = "{\"position\":" + String(lastKnownPercent) +
+    String payload = "{\"position\":" + String(percent) +
                      ",\"motorState\":\"" + stateStr + "\"" +
                      ",\"pulses\":" + String(pulseCount) + "}";
     client.publish(TOPIC_STATUS, payload.c_str());
@@ -95,32 +105,40 @@ void safeStop() {
   digitalWrite(RELAY_REV, HIGH); // P25 Active-LOW  -> HIGH = OFF
   motorRunning = false;
   currentDirection = 0;
-  targetPulse = 0;
   publishStatus();
 }
 
-void startMotor(int direction) {
+void autoStopAndPublish() {
   safeStop();
-  delay(100); // 100ms direction change interlock dead-time
-
-  pulseCount = 0; // Reset delta pulse counter for new move
-  motorRunning = true;
-  currentDirection = direction;
-
-  if (direction == 1) {
-    // Forward Movement -> Relay 1 (P33 - OPEN) ON
-    digitalWrite(RELAY_FWD, HIGH);
-    Serial.printf("[MOTOR START] Direction: UP (OPEN) -> Relay 1 (P33) ON | Target Delta: %ld Pulses\n", targetPulse);
-  } else if (direction == 2) {
-    // Reverse Movement -> Relay 2 (P25 - CLOSE) ON
-    digitalWrite(RELAY_REV, LOW);
-    Serial.printf("[MOTOR START] Direction: DOWN (CLOSE) -> Relay 2 (P25) ON | Target Delta: %ld Pulses\n", targetPulse);
+  if (client.connected()) {
+    // Automatically publish STOP to 'curtain/command' with retain = false
+    client.publish(TOPIC_COMMAND, "STOP", false);
+    Serial.println("[AUTO-STOP] Target reached! Published 'STOP' to curtain/command (retain=false)");
   }
+}
+
+void startRelay1() {
+  safeStop();
+  delay(50);
+  digitalWrite(RELAY_FWD, HIGH); // Relay 1 (P33) ON
+  currentDirection = 1;
+  motorRunning = true;
+  Serial.println("[COMMAND RECEIVED] RELAY1_ON -> Relay 1 (P33) Energized 🟢");
+  publishStatus();
+}
+
+void startRelay2() {
+  safeStop();
+  delay(50);
+  digitalWrite(RELAY_REV, LOW); // Relay 2 (P25) ON
+  currentDirection = 2;
+  motorRunning = true;
+  Serial.println("[COMMAND RECEIVED] RELAY2_ON -> Relay 2 (P25) Energized 🟢");
   publishStatus();
 }
 
 // ==========================================
-// MQTT CALLBACK HANDLER (SLIDER DELTA MATH)
+// MQTT CALLBACK HANDLER FOR 'curtain/command'
 // ==========================================
 void mqttCallback(char* topic, byte* payload, unsigned int length) {
   String message = "";
@@ -129,22 +147,15 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   }
   message.trim();
 
-  selectedPercent = message.toInt();
-  selectedPercent = constrain(selectedPercent, 0, 100);
+  Serial.printf("\n[COMMAND RECEIVED] Topic: %s | Message: %s\n", topic, message.c_str());
 
-  long newTarget = (MAX_PULSES * selectedPercent) / 100;
-  long prevTarget = (MAX_PULSES * lastKnownPercent) / 100;
-
-  Serial.printf("\n[MQTT RECEIVED] Topic: %s | Message: %d%% | NewTarget: %ld | PrevTarget: %ld\n",
-                topic, selectedPercent, newTarget, prevTarget);
-
-  if (newTarget != prevTarget) {
-    int dir = (newTarget > prevTarget) ? 1 : 2; // 1 = UP (OPEN), 2 = DOWN (CLOSE)
-    targetPulse = abs(newTarget - prevTarget);  // Calculated delta pulses
-    startMotor(dir);
-  } else {
+  if (message == "RELAY2_ON") {
+    startRelay2();
+  } else if (message == "RELAY1_ON") {
+    startRelay1();
+  } else if (message == "STOP") {
     safeStop();
-    Serial.println("  Already at requested position!");
+    Serial.println("  Motor stopped by STOP command.");
   }
 }
 
@@ -156,15 +167,15 @@ void reconnectMQTT() {
     Serial.print("[MQTT] Connecting to HiveMQ Cloud Broker...");
     String clientId = "ESP32_Curtain_" + String(random(0xffff), HEX);
 
-    // Register Last Will & Testament (LWT): If ESP drops Wi-Fi/power, broker publishes "offline"
+    // Register Last Will & Testament (LWT) for ESP Status
     if (client.connect(clientId.c_str(), MQTT_USER, MQTT_PASS, TOPIC_ESP_STATUS, 1, true, "offline")) {
       Serial.println(" CONNECTED!");
 
       // Publish "online" status (retained) to curtain/esp_status
       client.publish(TOPIC_ESP_STATUS, "online", true);
 
-      client.subscribe(TOPIC_CONTROL);
-      Serial.printf("[MQTT] Subscribed to topic: %s\n", TOPIC_CONTROL);
+      client.subscribe(TOPIC_COMMAND);
+      Serial.printf("[MQTT] Subscribed to command topic: %s\n", TOPIC_COMMAND);
       publishStatus();
     } else {
       Serial.printf(" FAILED! Rc=%d. Retrying...\n", client.state());
@@ -235,13 +246,11 @@ void setup() {
 void loop() {
   esp_task_wdt_reset(); // Reset Watchdog Timer
 
-  // Closed-loop Encoder Target Checking Engine
+  // Closed-loop Target Pulse Cutoff Engine
   if (motorRunning && targetPulse > 0) {
-    if (pulseCount >= targetPulse) {
-      lastKnownPercent = selectedPercent; // Save settled curtain position
-      safeStop();
-      Serial.printf("[TARGET REACHED] Delta Pulses: %ld / %ld | Settled at %d%% | BOTH RELAYS OFF ⚪\n",
-                    pulseCount, targetPulse, lastKnownPercent);
+    if ((currentDirection == 2 && pulseCount >= targetPulse) ||
+        (currentDirection == 1 && pulseCount <= targetPulse)) {
+      autoStopAndPublish(); // Stop motor & publish STOP to curtain/command (retain=false)
     }
   }
 
