@@ -187,10 +187,12 @@
     }
 
     function onMessageArrived(message) {
-        console.log("MQTT Message Arrived [" + message.destinationName + "]: " + message.payloadString);
+        const topicName = message.destinationName;
+        const payloadStr = message.payloadString.trim();
+        console.log("MQTT Message Arrived [" + topicName + "]: " + payloadStr);
 
-        if (message.destinationName === espStatusTopic) {
-            const status = message.payloadString.trim().toLowerCase();
+        if (topicName === espStatusTopic) {
+            const status = payloadStr.toLowerCase();
             const espDot = document.getElementById('espDot');
             const espTxt = document.getElementById('espTxt');
             if (status === "online") {
@@ -200,65 +202,78 @@
                 espDot.className = "dot";
                 espTxt.innerText = "ESP Offline";
             }
-        } else if (message.destinationName === commandTopic) {
-            const cmd = message.payloadString.trim();
-            if (cmd === "RELAY2_ON") {
+        } else if (topicName === commandTopic) {
+            if (payloadStr === "RELAY2_ON") {
                 document.getElementById('stateLabel').innerText = "RELAY 2";
                 isMoving = true;
-            } else if (cmd === "RELAY1_ON") {
+            } else if (payloadStr === "RELAY1_ON") {
                 document.getElementById('stateLabel').innerText = "RELAY 1";
                 isMoving = true;
-            } else if (cmd === "STOP") {
+            } else if (payloadStr === "STOP") {
                 document.getElementById('stateLabel').innerText = "STOPPED";
                 isMoving = false;
             }
-        } else if (message.destinationName === statusTopic) {
-            try {
-                const data = JSON.parse(message.payloadString);
+        } else if (topicName === statusTopic) {
+            // Dual Parsing: Parses both direct numeric strings ("100") and JSON payload ({"pulses":100})
+            let parsedPulses = null;
+            let parsedPos = null;
+            let parsedState = null;
 
-                if (data.pulses !== undefined) {
-                    currentPulses = data.pulses;
-                    document.getElementById('pulseTxt').innerText = "Pulses: " + currentPulses + " / 200";
+            if (!isNaN(payloadStr) && payloadStr !== "") {
+                // Direct numeric payload
+                parsedPulses = Number(payloadStr);
+                parsedPos = Math.round((parsedPulses / 200) * 100);
+            } else {
+                // JSON payload
+                try {
+                    const data = JSON.parse(payloadStr);
+                    if (data.pulses !== undefined) parsedPulses = Number(data.pulses);
+                    if (data.position !== undefined) parsedPos = Number(data.position);
+                    if (data.motorState !== undefined) parsedState = String(data.motorState);
+                } catch (e) {
+                    console.error("Payload is neither valid number nor JSON", e);
                 }
+            }
 
-                if (data.position !== undefined) {
-                    document.getElementById('posLabel').innerText = data.position + '%';
+            if (parsedPulses !== null) {
+                currentPulses = parsedPulses;
+                document.getElementById('pulseTxt').innerText = "Pulses: " + currentPulses + " / 200";
+            }
+
+            if (parsedPos !== null) {
+                document.getElementById('posLabel').innerText = parsedPos + '%';
+            }
+
+            if (parsedState !== null) {
+                if (parsedState === "stopped") {
+                    document.getElementById('stateLabel').innerText = "STOPPED";
+                    isMoving = false;
+                } else if (parsedState === "relay1") {
+                    document.getElementById('stateLabel').innerText = "RELAY 1";
+                    isMoving = true;
+                } else if (parsedState === "relay2") {
+                    document.getElementById('stateLabel').innerText = "RELAY 2";
+                    isMoving = true;
                 }
+            }
 
-                if (data.motorState !== undefined) {
-                    if (data.motorState === "stopped") {
-                        document.getElementById('stateLabel').innerText = "STOPPED";
-                        isMoving = false;
-                    } else if (data.motorState === "relay1") {
-                        document.getElementById('stateLabel').innerText = "RELAY 1";
-                        isMoving = true;
-                    } else if (data.motorState === "relay2") {
-                        document.getElementById('stateLabel').innerText = "RELAY 2";
-                        isMoving = true;
-                    }
+            // Automatic Motor Cutoff: When current pulses match or exceed target
+            if (isMoving && targetPulses > 0) {
+                const currentState = document.getElementById('stateLabel').innerText;
+                if ((currentState === "RELAY 2" && currentPulses >= targetPulses) ||
+                    (currentState === "RELAY 1" && currentPulses <= targetPulses)) {
+                    console.log("Auto Motor Cutoff Triggered: Current Pulses (" + currentPulses + ") reached Target (" + targetPulses + "). Publishing STOP...");
+                    publishCommand("STOP", false);
+                    document.getElementById('stateLabel').innerText = "STOPPED";
+                    isMoving = false;
                 }
-
-                // Automatic Client-Side Cutoff: If pulse count matches or exceeds target, publish STOP
-                if (isMoving && targetPulses > 0) {
-                    const currentState = document.getElementById('stateLabel').innerText;
-                    if ((currentState === "RELAY 2" && currentPulses >= targetPulses) ||
-                        (currentState === "RELAY 1" && currentPulses <= targetPulses)) {
-                        console.log("Auto Cutoff Triggered: Current Pulses (" + currentPulses + ") reached Target (" + targetPulses + "). Sending STOP...");
-                        publishCommand("STOP", false);
-                        document.getElementById('stateLabel').innerText = "STOPPED";
-                        isMoving = false;
-                    }
-                }
-
-            } catch (e) {
-                console.error("JSON parse error", e);
             }
         }
     }
 
     const slider = document.getElementById("curtainSlider");
 
-    // Fix: Retain slider position upon release (do NOT reset to zero)
+    // Slider Position Retention (Do NOT reset to zero upon release)
     slider.addEventListener("change", function() {
         activeTargetPercent = Number(this.value);
         targetPulses = activeTargetPercent * 2; // 100% = 200 pulses (1% = 2 pulses)
@@ -267,15 +282,15 @@
         this.value = activeTargetPercent;
         document.getElementById('posLabel').innerText = activeTargetPercent + '%';
 
-        console.log("Slider Set -> Target: " + activeTargetPercent + "% (" + targetPulses + " pulses) | Current: " + currentPulses + " pulses");
+        console.log("Slider Position Set -> Target: " + activeTargetPercent + "% (" + targetPulses + " pulses) | Current: " + currentPulses + " pulses");
 
         if (targetPulses > currentPulses) {
-            // Forward Movement -> Publish RELAY2_ON and display RELAY 2
+            // Target higher -> Publish RELAY2_ON and display RELAY 2
             document.getElementById('stateLabel').innerText = "RELAY 2";
             isMoving = true;
             publishCommand("RELAY2_ON", false);
         } else if (targetPulses < currentPulses) {
-            // Backward Movement -> Publish RELAY1_ON and display RELAY 1
+            // Target lower -> Publish RELAY1_ON and display RELAY 1
             document.getElementById('stateLabel').innerText = "RELAY 1";
             isMoving = true;
             publishCommand("RELAY1_ON", false);
