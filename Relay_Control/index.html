@@ -64,6 +64,12 @@
             font-family: monospace;
             margin: 10px 0;
         }
+        .pulse-sub {
+            font-size: 12px;
+            color: #94a3b8;
+            font-family: monospace;
+            margin-bottom: 10px;
+        }
         .state-text {
             font-size: 18px;
             font-weight: bold;
@@ -97,7 +103,7 @@
 
 <div class="container">
     <h2>Curtain Control Dashboard</h2>
-    <p>HiveMQ Cloud Connected</p>
+    <p>HiveMQ Cloud Realtime Monitoring</p>
 
     <div class="badge-row">
         <div class="status-badge"><span class="dot" id="mqttDot"></span><span id="mqttTxt">HiveMQ Offline</span></div>
@@ -105,6 +111,7 @@
     </div>
 
     <div class="val-display" id="posLabel">0%</div>
+    <div class="pulse-sub" id="pulseTxt">Pulses: 0 / 200</div>
     <div class="state-text" id="stateLabel">STOPPED</div>
 
     <input type="range" id="curtainSlider" min="0" max="100" value="0" oninput="document.getElementById('posLabel').innerText = this.value + '%'">
@@ -127,6 +134,9 @@
     const espStatusTopic = "curtain/esp_status";
 
     let currentPulses = 0;
+    let targetPulses = 0;
+    let activeTargetPercent = 0;
+    let isMoving = false;
 
     const clientId = "web_client_" + Math.floor(Math.random() * 10000);
     const client = new Paho.MQTT.Client(brokerHost, Number(brokerPort), "/mqtt", clientId);
@@ -194,24 +204,52 @@
             const cmd = message.payloadString.trim();
             if (cmd === "RELAY2_ON") {
                 document.getElementById('stateLabel').innerText = "RELAY 2";
+                isMoving = true;
             } else if (cmd === "RELAY1_ON") {
                 document.getElementById('stateLabel').innerText = "RELAY 1";
+                isMoving = true;
             } else if (cmd === "STOP") {
                 document.getElementById('stateLabel').innerText = "STOPPED";
+                isMoving = false;
             }
         } else if (message.destinationName === statusTopic) {
             try {
                 const data = JSON.parse(message.payloadString);
-                if (data.position !== undefined) {
-                    document.getElementById('posLabel').innerText = data.position + '%';
-                    document.getElementById('curtainSlider').value = data.position;
-                }
+
                 if (data.pulses !== undefined) {
                     currentPulses = data.pulses;
+                    document.getElementById('pulseTxt').innerText = "Pulses: " + currentPulses + " / 200";
                 }
-                if (data.motorState !== undefined && data.motorState === "stopped") {
-                    document.getElementById('stateLabel').innerText = "STOPPED";
+
+                if (data.position !== undefined) {
+                    document.getElementById('posLabel').innerText = data.position + '%';
                 }
+
+                if (data.motorState !== undefined) {
+                    if (data.motorState === "stopped") {
+                        document.getElementById('stateLabel').innerText = "STOPPED";
+                        isMoving = false;
+                    } else if (data.motorState === "relay1") {
+                        document.getElementById('stateLabel').innerText = "RELAY 1";
+                        isMoving = true;
+                    } else if (data.motorState === "relay2") {
+                        document.getElementById('stateLabel').innerText = "RELAY 2";
+                        isMoving = true;
+                    }
+                }
+
+                // Automatic Client-Side Cutoff: If pulse count matches or exceeds target, publish STOP
+                if (isMoving && targetPulses > 0) {
+                    const currentState = document.getElementById('stateLabel').innerText;
+                    if ((currentState === "RELAY 2" && currentPulses >= targetPulses) ||
+                        (currentState === "RELAY 1" && currentPulses <= targetPulses)) {
+                        console.log("Auto Cutoff Triggered: Current Pulses (" + currentPulses + ") reached Target (" + targetPulses + "). Sending STOP...");
+                        publishCommand("STOP", false);
+                        document.getElementById('stateLabel').innerText = "STOPPED";
+                        isMoving = false;
+                    }
+                }
+
             } catch (e) {
                 console.error("JSON parse error", e);
             }
@@ -220,23 +258,31 @@
 
     const slider = document.getElementById("curtainSlider");
 
+    // Fix: Retain slider position upon release (do NOT reset to zero)
     slider.addEventListener("change", function() {
-        const targetPercent = Number(this.value);
-        const targetPulses = targetPercent * 2; // 100% = 200 pulses (1% = 2 pulses)
+        activeTargetPercent = Number(this.value);
+        targetPulses = activeTargetPercent * 2; // 100% = 200 pulses (1% = 2 pulses)
 
-        console.log("Slider Moved -> Target: " + targetPercent + "% (" + targetPulses + " pulses) | Current: " + currentPulses + " pulses");
+        // Ensure slider position remains set upon release
+        this.value = activeTargetPercent;
+        document.getElementById('posLabel').innerText = activeTargetPercent + '%';
+
+        console.log("Slider Set -> Target: " + activeTargetPercent + "% (" + targetPulses + " pulses) | Current: " + currentPulses + " pulses");
 
         if (targetPulses > currentPulses) {
             // Forward Movement -> Publish RELAY2_ON and display RELAY 2
             document.getElementById('stateLabel').innerText = "RELAY 2";
+            isMoving = true;
             publishCommand("RELAY2_ON", false);
         } else if (targetPulses < currentPulses) {
             // Backward Movement -> Publish RELAY1_ON and display RELAY 1
             document.getElementById('stateLabel').innerText = "RELAY 1";
+            isMoving = true;
             publishCommand("RELAY1_ON", false);
         } else {
             // Already at target -> Publish STOP
             document.getElementById('stateLabel').innerText = "STOPPED";
+            isMoving = false;
             publishCommand("STOP", false);
         }
     });

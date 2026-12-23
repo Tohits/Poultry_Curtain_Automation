@@ -64,8 +64,14 @@
             font-family: monospace;
             margin: 10px 0;
         }
+        .pulse-sub {
+            font-size: 12px;
+            color: #94a3b8;
+            font-family: monospace;
+            margin-bottom: 10px;
+        }
         .state-text {
-            font-size: 16px;
+            font-size: 18px;
             font-weight: bold;
             color: #3b82f6;
             margin-bottom: 15px;
@@ -105,6 +111,7 @@
     </div>
 
     <div class="val-display" id="posLabel">0%</div>
+    <div class="pulse-sub" id="pulseTxt">Pulses: 0 / 200</div>
     <div class="state-text" id="stateLabel">STOPPED</div>
 
     <input type="range" id="curtainSlider" min="0" max="100" value="0" oninput="document.getElementById('posLabel').innerText = this.value + '%'">
@@ -122,9 +129,14 @@
     // HiveMQ Cloud WSS Configuration
     const brokerHost = "93bad3def29641e399de9a7b9c676613.s1.eu.hivemq.cloud";
     const brokerPort = 8884; // HiveMQ Cloud WSS Port
-    const controlTopic = "curtain/control";
+    const commandTopic = "curtain/command";
     const statusTopic = "curtain/status";
     const espStatusTopic = "curtain/esp_status";
+
+    let currentPulses = 0;
+    let targetPulses = 0;
+    let activeTargetPercent = 0;
+    let isMoving = false;
 
     const clientId = "web_client_" + Math.floor(Math.random() * 10000);
     const client = new Paho.MQTT.Client(brokerHost, Number(brokerPort), "/mqtt", clientId);
@@ -146,6 +158,7 @@
         document.getElementById('mqttTxt').innerText = "HiveMQ Online";
         client.subscribe(statusTopic);
         client.subscribe(espStatusTopic);
+        client.subscribe(commandTopic);
     }
 
     function onFailure(message) {
@@ -163,6 +176,16 @@
         }
     }
 
+    function publishCommand(cmd, retain = false) {
+        if (client.isConnected()) {
+            let message = new Paho.MQTT.Message(cmd);
+            message.destinationName = commandTopic;
+            message.retained = retain;
+            client.send(message);
+            console.log("Published Command to " + commandTopic + ": " + cmd + " (retained: " + retain + ")");
+        }
+    }
+
     function onMessageArrived(message) {
         console.log("MQTT Message Arrived [" + message.destinationName + "]: " + message.payloadString);
 
@@ -177,16 +200,56 @@
                 espDot.className = "dot";
                 espTxt.innerText = "ESP Offline";
             }
+        } else if (message.destinationName === commandTopic) {
+            const cmd = message.payloadString.trim();
+            if (cmd === "RELAY2_ON") {
+                document.getElementById('stateLabel').innerText = "RELAY 2";
+                isMoving = true;
+            } else if (cmd === "RELAY1_ON") {
+                document.getElementById('stateLabel').innerText = "RELAY 1";
+                isMoving = true;
+            } else if (cmd === "STOP") {
+                document.getElementById('stateLabel').innerText = "STOPPED";
+                isMoving = false;
+            }
         } else if (message.destinationName === statusTopic) {
             try {
                 const data = JSON.parse(message.payloadString);
+
+                if (data.pulses !== undefined) {
+                    currentPulses = data.pulses;
+                    document.getElementById('pulseTxt').innerText = "Pulses: " + currentPulses + " / 200";
+                }
+
                 if (data.position !== undefined) {
                     document.getElementById('posLabel').innerText = data.position + '%';
-                    document.getElementById('curtainSlider').value = data.position;
                 }
+
                 if (data.motorState !== undefined) {
-                    document.getElementById('stateLabel').innerText = data.motorState.toUpperCase();
+                    if (data.motorState === "stopped") {
+                        document.getElementById('stateLabel').innerText = "STOPPED";
+                        isMoving = false;
+                    } else if (data.motorState === "relay1") {
+                        document.getElementById('stateLabel').innerText = "RELAY 1";
+                        isMoving = true;
+                    } else if (data.motorState === "relay2") {
+                        document.getElementById('stateLabel').innerText = "RELAY 2";
+                        isMoving = true;
+                    }
                 }
+
+                // Automatic Client-Side Cutoff: If pulse count matches or exceeds target, publish STOP
+                if (isMoving && targetPulses > 0) {
+                    const currentState = document.getElementById('stateLabel').innerText;
+                    if ((currentState === "RELAY 2" && currentPulses >= targetPulses) ||
+                        (currentState === "RELAY 1" && currentPulses <= targetPulses)) {
+                        console.log("Auto Cutoff Triggered: Current Pulses (" + currentPulses + ") reached Target (" + targetPulses + "). Sending STOP...");
+                        publishCommand("STOP", false);
+                        document.getElementById('stateLabel').innerText = "STOPPED";
+                        isMoving = false;
+                    }
+                }
+
             } catch (e) {
                 console.error("JSON parse error", e);
             }
@@ -195,12 +258,32 @@
 
     const slider = document.getElementById("curtainSlider");
 
+    // Fix: Retain slider position upon release (do NOT reset to zero)
     slider.addEventListener("change", function() {
-        if (client.isConnected()) {
-            let message = new Paho.MQTT.Message(this.value);
-            message.destinationName = controlTopic;
-            client.send(message);
-            console.log("Sent MQTT Command -> " + controlTopic + ": " + this.value + "%");
+        activeTargetPercent = Number(this.value);
+        targetPulses = activeTargetPercent * 2; // 100% = 200 pulses (1% = 2 pulses)
+
+        // Ensure slider position remains set upon release
+        this.value = activeTargetPercent;
+        document.getElementById('posLabel').innerText = activeTargetPercent + '%';
+
+        console.log("Slider Set -> Target: " + activeTargetPercent + "% (" + targetPulses + " pulses) | Current: " + currentPulses + " pulses");
+
+        if (targetPulses > currentPulses) {
+            // Forward Movement -> Publish RELAY2_ON and display RELAY 2
+            document.getElementById('stateLabel').innerText = "RELAY 2";
+            isMoving = true;
+            publishCommand("RELAY2_ON", false);
+        } else if (targetPulses < currentPulses) {
+            // Backward Movement -> Publish RELAY1_ON and display RELAY 1
+            document.getElementById('stateLabel').innerText = "RELAY 1";
+            isMoving = true;
+            publishCommand("RELAY1_ON", false);
+        } else {
+            // Already at target -> Publish STOP
+            document.getElementById('stateLabel').innerText = "STOPPED";
+            isMoving = false;
+            publishCommand("STOP", false);
         }
     });
 </script>
