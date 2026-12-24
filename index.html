@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ESP32 Curtain Control Dashboard</title>
+    <title>HiveMQ Cloud Curtain Dashboard</title>
     <style>
         body {
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -19,11 +19,11 @@
         .container {
             background-color: #1e293b;
             border: 1px solid #334155;
-            padding: 2rem;
+            padding: 2.5rem;
             border-radius: 16px;
             box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
             text-align: center;
-            width: 380px;
+            width: 360px;
         }
         h2 {
             margin-top: 0;
@@ -112,10 +112,11 @@
             margin: 10px 0;
         }
         .pulse-sub {
-            font-size: 12px;
-            color: #94a3b8;
+            font-size: 13px;
+            color: #10b981;
             font-family: monospace;
             margin-bottom: 10px;
+            font-weight: bold;
         }
         .state-text {
             font-size: 18px;
@@ -150,7 +151,7 @@
 
 <div class="container">
     <h2>Curtain Control Dashboard</h2>
-    <p>Dynamic MQTT Connection & Realtime Monitoring</p>
+    <p>HiveMQ Cloud Realtime Monitoring</p>
 
     <!-- DYNAMIC MQTT BROKER CONFIGURATION SECTION -->
     <div class="config-card">
@@ -192,8 +193,11 @@
 
 <script>
     // MQTT Topic Definitions
+    const controlTopic   = "curtain/control";
     const commandTopic   = "curtain/command";
     const statusTopic    = "curtain/status";
+    const pulsesTopic    = "curtain/pulses";
+    const positionTopic  = "curtain/position";
     const espStatusTopic = "curtain/esp_status";
 
     let mqttClient = null;
@@ -202,7 +206,6 @@
     let activeTargetPercent = 0;
     let isMoving = false;
 
-    // Connect to MQTT Broker with dynamic configuration
     function connectMQTT() {
         const brokerUrl = document.getElementById('cfgBrokerUrl').value.trim();
         const username  = document.getElementById('cfgUser').value.trim();
@@ -230,12 +233,12 @@
         mqttClient.on('connect', function () {
             console.log("MQTT Connected Successfully!");
             document.getElementById('mqttDot').className = "dot online";
-            document.getElementById('mqttTxt').innerText = "MQTT Connected";
+            document.getElementById('mqttTxt').innerText = "HiveMQ Online";
 
-            // Subscribe to status topics
-            mqttClient.subscribe([statusTopic, espStatusTopic, commandTopic], function (err) {
+            // Subscribe to all telemetry topics
+            mqttClient.subscribe([controlTopic, commandTopic, statusTopic, pulsesTopic, positionTopic, espStatusTopic], function (err) {
                 if (!err) {
-                    console.log("Subscribed to topics: " + statusTopic + ", " + espStatusTopic + ", " + commandTopic);
+                    console.log("Subscribed to telemetry and command topics!");
                 }
             });
         });
@@ -268,69 +271,63 @@
                     espDot.className = "dot";
                     espTxt.innerText = "ESP Offline";
                 }
-            } else if (topic === commandTopic) {
-                if (payloadStr === "RELAY2_ON") {
-                    document.getElementById('stateLabel').innerText = "RELAY 2";
-                    isMoving = true;
-                } else if (payloadStr === "RELAY1_ON") {
-                    document.getElementById('stateLabel').innerText = "RELAY 1";
+            } else if (topic === commandTopic || topic === controlTopic) {
+                if (payloadStr === "RELAY2_ON" || payloadStr === "RELAY1_ON") {
+                    document.getElementById('stateLabel').innerText = (payloadStr === "RELAY1_ON") ? "RELAY 1 (P33 - OPEN)" : "RELAY 2 (P25 - CLOSE)";
                     isMoving = true;
                 } else if (payloadStr === "STOP") {
                     document.getElementById('stateLabel').innerText = "STOPPED";
                     isMoving = false;
                 }
-            } else if (topic === statusTopic) {
-                // Dual Parsing: Handle both direct numeric string ("100") and JSON payload ({"pulses":100})
-                let parsedPulses = null;
-                let parsedPos = null;
-                let parsedState = null;
-
-                if (!isNaN(payloadStr) && payloadStr !== "") {
-                    parsedPulses = Number(payloadStr);
-                    parsedPos = Math.round((parsedPulses / 200) * 100);
-                } else {
-                    try {
-                        const data = JSON.parse(payloadStr);
-                        if (data.pulses !== undefined) parsedPulses = Number(data.pulses);
-                        if (data.position !== undefined) parsedPos = Number(data.position);
-                        if (data.motorState !== undefined) parsedState = String(data.motorState);
-                    } catch (e) {
-                        console.error("Payload is neither valid number nor JSON", e);
-                    }
-                }
-
-                if (parsedPulses !== null) {
-                    currentPulses = parsedPulses;
+            } else if (topic === pulsesTopic) {
+                if (!isNaN(payloadStr)) {
+                    currentPulses = Number(payloadStr);
                     document.getElementById('pulseTxt').innerText = "Pulses: " + currentPulses + " / 200";
+                    console.log("Pulse Count Updated -> " + currentPulses);
                 }
-
-                if (parsedPos !== null) {
-                    document.getElementById('posLabel').innerText = parsedPos + '%';
+            } else if (topic === positionTopic) {
+                if (!isNaN(payloadStr)) {
+                    const pos = Number(payloadStr);
+                    document.getElementById('posLabel').innerText = pos + '%';
                 }
-
-                if (parsedState !== null) {
-                    if (parsedState === "stopped") {
-                        document.getElementById('stateLabel').innerText = "STOPPED";
-                        isMoving = false;
-                    } else if (parsedState === "relay1") {
-                        document.getElementById('stateLabel').innerText = "RELAY 1";
-                        isMoving = true;
-                    } else if (parsedState === "relay2") {
-                        document.getElementById('stateLabel').innerText = "RELAY 2";
-                        isMoving = true;
+            } else if (topic === statusTopic) {
+                try {
+                    const data = JSON.parse(payloadStr);
+                    if (data.pulses !== undefined) {
+                        currentPulses = Number(data.pulses);
+                        document.getElementById('pulseTxt').innerText = "Pulses: " + currentPulses + " / 200";
                     }
-                }
-
-                // Automatic Motor Cutoff: When current pulses match or exceed target
-                if (isMoving && targetPulses > 0) {
-                    const currentState = document.getElementById('stateLabel').innerText;
-                    if ((currentState === "RELAY 2" && currentPulses >= targetPulses) ||
-                        (currentState === "RELAY 1" && currentPulses <= targetPulses)) {
-                        console.log("Auto Motor Cutoff Triggered: Pulses (" + currentPulses + ") reached Target (" + targetPulses + "). Sending STOP...");
-                        publishCmd("STOP", false);
-                        document.getElementById('stateLabel').innerText = "STOPPED";
-                        isMoving = false;
+                    if (data.position !== undefined) {
+                        document.getElementById('posLabel').innerText = data.position + '%';
                     }
+                    if (data.motorState !== undefined) {
+                        if (data.motorState === "stopped") {
+                            document.getElementById('stateLabel').innerText = "STOPPED";
+                            isMoving = false;
+                        } else if (data.motorState === "relay1") {
+                            document.getElementById('stateLabel').innerText = "RELAY 1 (P33 - OPEN)";
+                            isMoving = true;
+                        } else if (data.motorState === "relay2") {
+                            document.getElementById('stateLabel').innerText = "RELAY 2 (P25 - CLOSE)";
+                            isMoving = true;
+                        }
+                    }
+                } catch (e) {
+                    console.error("JSON parse error", e);
+                }
+            }
+
+            // Automatic Client-Side Motor Cutoff: If pulse count matches or exceeds target, send STOP
+            if (isMoving && targetPulses > 0) {
+                const stateTxt = document.getElementById('stateLabel').innerText;
+                const isForward = stateTxt.includes("RELAY 1") || stateTxt.includes("OPEN");
+                const isBackward = stateTxt.includes("RELAY 2") || stateTxt.includes("CLOSE");
+
+                if ((isForward && currentPulses >= targetPulses) || (isBackward && currentPulses <= targetPulses)) {
+                    console.log("Auto Motor Cutoff Triggered: Current Pulses (" + currentPulses + ") reached Target (" + targetPulses + "). Sending STOP...");
+                    publishCmd("STOP", false);
+                    document.getElementById('stateLabel').innerText = "STOPPED";
+                    isMoving = false;
                 }
             }
         });
@@ -343,6 +340,10 @@
                     console.log("Published Command to " + commandTopic + ": " + cmd + " (retain: " + retain + ")");
                 }
             });
+            // Also publish target percentage to curtain/control for compatibility
+            if (!isNaN(cmd)) {
+                mqttClient.publish(controlTopic, cmd, { qos: 0, retain: retain });
+            }
         }
     }
 
@@ -353,21 +354,26 @@
         activeTargetPercent = Number(this.value);
         targetPulses = activeTargetPercent * 2; // 100% = 200 pulses (1% = 2 pulses)
 
-        // Retain position upon release
+        // Retain slider position upon release
         this.value = activeTargetPercent;
         document.getElementById('posLabel').innerText = activeTargetPercent + '%';
 
         console.log("Slider Set -> Target: " + activeTargetPercent + "% (" + targetPulses + " pulses) | Current: " + currentPulses + " pulses");
 
         if (targetPulses > currentPulses) {
-            document.getElementById('stateLabel').innerText = "RELAY 2";
-            isMoving = true;
-            publishCmd("RELAY2_ON", false);
-        } else if (targetPulses < currentPulses) {
-            document.getElementById('stateLabel').innerText = "RELAY 1";
+            // Sliding towards 100% (Opening) -> Energize Relay 1 (P33 - OPEN)
+            document.getElementById('stateLabel').innerText = "RELAY 1 (P33 - OPEN)";
             isMoving = true;
             publishCmd("RELAY1_ON", false);
+            publishCmd(String(activeTargetPercent), false);
+        } else if (targetPulses < currentPulses) {
+            // Sliding towards 0% (Closing) -> Energize Relay 2 (P25 - CLOSE)
+            document.getElementById('stateLabel').innerText = "RELAY 2 (P25 - CLOSE)";
+            isMoving = true;
+            publishCmd("RELAY2_ON", false);
+            publishCmd(String(activeTargetPercent), false);
         } else {
+            // Already at target -> Publish STOP
             document.getElementById('stateLabel').innerText = "STOPPED";
             isMoving = false;
             publishCmd("STOP", false);
@@ -382,4 +388,3 @@
 
 </body>
 </html>
-        
