@@ -36,53 +36,6 @@
             font-size: 13px;
             margin-bottom: 1.5rem;
         }
-        .config-card {
-            background-color: #0f172a;
-            border: 1px solid #334155;
-            border-radius: 12px;
-            padding: 16px;
-            margin-bottom: 20px;
-            text-align: left;
-        }
-        .config-title {
-            font-size: 13px;
-            font-weight: bold;
-            color: #10b981;
-            margin-bottom: 10px;
-        }
-        .input-group {
-            margin-bottom: 10px;
-        }
-        .input-group label {
-            display: block;
-            font-size: 11px;
-            color: #94a3b8;
-            margin-bottom: 4px;
-        }
-        .input-group input {
-            width: 100%;
-            padding: 8px 10px;
-            background: #1e293b;
-            border: 1px solid #334155;
-            border-radius: 6px;
-            color: #f8fafc;
-            font-size: 12px;
-            box-sizing: border-box;
-            font-family: monospace;
-        }
-        .btn-connect {
-            width: 100%;
-            padding: 10px;
-            background: #10b981;
-            color: white;
-            border: none;
-            border-radius: 6px;
-            font-weight: bold;
-            cursor: pointer;
-            transition: 0.2s;
-            margin-top: 5px;
-        }
-        .btn-connect:hover { background: #059669; }
         .badge-row {
             display: flex;
             justify-content: center;
@@ -153,24 +106,6 @@
     <h2>Curtain Control Dashboard</h2>
     <p>HiveMQ Cloud Realtime Monitoring</p>
 
-    <!-- DYNAMIC MQTT BROKER CONFIGURATION SECTION -->
-    <div class="config-card">
-        <div class="config-title">⚙️ MQTT Broker Configuration</div>
-        <div class="input-group">
-            <label>Broker WebSocket WSS URL:</label>
-            <input type="text" id="cfgBrokerUrl" value="wss://93bad3def29641e399de9a7b9c676613.s1.eu.hivemq.cloud:8884/mqtt">
-        </div>
-        <div class="input-group">
-            <label>Username:</label>
-            <input type="text" id="cfgUser" value="tohits">
-        </div>
-        <div class="input-group">
-            <label>Password:</label>
-            <input type="password" id="cfgPass" value="toh123@TOH">
-        </div>
-        <button class="btn-connect" onclick="connectMQTT()">Connect MQTT Broker</button>
-    </div>
-
     <div class="badge-row">
         <div class="status-badge"><span class="dot" id="mqttDot"></span><span id="mqttTxt">MQTT Offline</span></div>
         <div class="status-badge"><span class="dot" id="espDot"></span><span id="espTxt">ESP Offline</span></div>
@@ -192,6 +127,11 @@
 </div>
 
 <script>
+    // Hardcoded HiveMQ Cloud Broker Credentials (No config box on page)
+    const brokerUrl = "wss://93bad3def29641e399de9a7b9c676613.s1.eu.hivemq.cloud:8884/mqtt";
+    const username  = "tohits";
+    const password  = "toh123@TOH";
+
     // MQTT Topic Definitions
     const controlTopic   = "curtain/control";
     const commandTopic   = "curtain/command";
@@ -207,10 +147,6 @@
     let isMoving = false;
 
     function connectMQTT() {
-        const brokerUrl = document.getElementById('cfgBrokerUrl').value.trim();
-        const username  = document.getElementById('cfgUser').value.trim();
-        const password  = document.getElementById('cfgPass').value.trim();
-
         if (mqttClient) {
             try { mqttClient.end(); } catch (e) {}
         }
@@ -283,7 +219,6 @@
                 if (!isNaN(payloadStr)) {
                     currentPulses = Number(payloadStr);
                     document.getElementById('pulseTxt').innerText = "Pulses: " + currentPulses + " / 200";
-                    console.log("Pulse Count Updated -> " + currentPulses);
                 }
             } else if (topic === positionTopic) {
                 if (!isNaN(payloadStr)) {
@@ -340,7 +275,6 @@
                     console.log("Published Command to " + commandTopic + ": " + cmd + " (retain: " + retain + ")");
                 }
             });
-            // Also publish target percentage to curtain/control for compatibility
             if (!isNaN(cmd)) {
                 mqttClient.publish(controlTopic, cmd, { qos: 0, retain: retain });
             }
