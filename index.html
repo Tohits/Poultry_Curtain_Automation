@@ -115,7 +115,7 @@
     <div class="pulse-sub" id="pulseTxt">Pulses: 0 / 200</div>
     <div class="state-text" id="stateLabel">STOPPED</div>
 
-    <input type="range" id="curtainSlider" min="0" max="100" value="0" oninput="document.getElementById('posLabel').innerText = this.value + '%'">
+    <input type="range" id="curtainSlider" min="0" max="100" value="0" oninput="document.getElementById('posLabel').innerText = Math.min(100, Math.max(0, this.value)) + '%'">
 
     <div class="slider-labels">
         <span>0% (CLOSE)</span>
@@ -127,7 +127,7 @@
 </div>
 
 <script>
-    // Hardcoded HiveMQ Cloud Broker Credentials (No config box on page)
+    // Hardcoded HiveMQ Cloud Broker Credentials
     const brokerUrl = "wss://93bad3def29641e399de9a7b9c676613.s1.eu.hivemq.cloud:8884/mqtt";
     const username  = "tohits";
     const password  = "toh123@TOH";
@@ -217,23 +217,24 @@
                 }
             } else if (topic === pulsesTopic) {
                 if (!isNaN(payloadStr)) {
-                    currentPulses = Number(payloadStr);
+                    currentPulses = Math.min(200, Math.max(0, Number(payloadStr)));
                     document.getElementById('pulseTxt').innerText = "Pulses: " + currentPulses + " / 200";
                 }
             } else if (topic === positionTopic) {
                 if (!isNaN(payloadStr)) {
-                    const pos = Number(payloadStr);
+                    const pos = Math.min(100, Math.max(0, Number(payloadStr)));
                     document.getElementById('posLabel').innerText = pos + '%';
                 }
             } else if (topic === statusTopic) {
                 try {
                     const data = JSON.parse(payloadStr);
                     if (data.pulses !== undefined) {
-                        currentPulses = Number(data.pulses);
+                        currentPulses = Math.min(200, Math.max(0, Number(data.pulses)));
                         document.getElementById('pulseTxt').innerText = "Pulses: " + currentPulses + " / 200";
                     }
                     if (data.position !== undefined) {
-                        document.getElementById('posLabel').innerText = data.position + '%';
+                        const pos = Math.min(100, Math.max(0, Number(data.position)));
+                        document.getElementById('posLabel').innerText = pos + '%';
                     }
                     if (data.motorState !== undefined) {
                         if (data.motorState === "stopped") {
@@ -285,7 +286,7 @@
 
     // Slider position retention upon release
     slider.addEventListener("change", function () {
-        activeTargetPercent = Number(this.value);
+        activeTargetPercent = Math.min(100, Math.max(0, Number(this.value)));
         targetPulses = activeTargetPercent * 2; // 100% = 200 pulses (1% = 2 pulses)
 
         // Retain slider position upon release
