@@ -40,7 +40,7 @@
             display: flex;
             justify-content: center;
             gap: 10px;
-            margin-bottom: 20px;
+            margin-bottom: 12px;
         }
         .status-badge {
             display: inline-flex;
@@ -57,6 +57,12 @@
         .dot { width: 9px; height: 9px; border-radius: 50%; background: #ef4444; }
         .dot.online { background: #10b981; box-shadow: 0 0 8px #10b981; }
         .dot.active { background: #3b82f6; box-shadow: 0 0 8px #3b82f6; }
+        .uptime-sub {
+            font-size: 11px;
+            color: #94a3b8;
+            font-family: monospace;
+            margin-bottom: 16px;
+        }
         .val-display {
             font-size: 48px;
             font-weight: 800;
@@ -96,6 +102,26 @@
             font-family: monospace;
             margin-top: 8px;
         }
+        .btn-reboot {
+            width: 100%;
+            padding: 12px;
+            font-size: 13px;
+            font-weight: bold;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            background: #334155;
+            color: #f8fafc;
+            margin-top: 24px;
+            transition: 0.2s;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .btn-reboot:hover {
+            background: #ef4444;
+            color: white;
+            box-shadow: 0 0 12px rgba(239, 68, 68, 0.4);
+        }
     </style>
     <!-- MQTT.js CDN Library -->
     <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
@@ -111,6 +137,8 @@
         <div class="status-badge"><span class="dot" id="espDot"></span><span id="espTxt">ESP Offline</span></div>
     </div>
 
+    <div class="uptime-sub" id="uptimeTxt">ESP Uptime: --</div>
+
     <div class="val-display" id="posLabel">0%</div>
     <div class="pulse-sub" id="pulseTxt">Pulses: 0 / 200</div>
     <div class="state-text" id="stateLabel">STOPPED</div>
@@ -124,6 +152,8 @@
         <span>75%</span>
         <span>100% (OPEN)</span>
     </div>
+
+    <button class="btn-reboot" onclick="rebootESP()">🔄 Reboot ESP32</button>
 </div>
 
 <script>
@@ -138,6 +168,7 @@
     const statusTopic    = "curtain/status";
     const pulsesTopic    = "curtain/pulses";
     const positionTopic  = "curtain/position";
+    const uptimeTopic    = "curtain/uptime";
     const espStatusTopic = "curtain/esp_status";
 
     let mqttClient = null;
@@ -172,9 +203,9 @@
             document.getElementById('mqttTxt').innerText = "HiveMQ Online";
 
             // Subscribe to all telemetry topics
-            mqttClient.subscribe([controlTopic, commandTopic, statusTopic, pulsesTopic, positionTopic, espStatusTopic], function (err) {
+            mqttClient.subscribe([controlTopic, commandTopic, statusTopic, pulsesTopic, positionTopic, uptimeTopic, espStatusTopic], function (err) {
                 if (!err) {
-                    console.log("Subscribed to telemetry and command topics!");
+                    console.log("Subscribed to all curtain telemetry topics!");
                 }
             });
         });
@@ -206,6 +237,7 @@
                 } else {
                     espDot.className = "dot";
                     espTxt.innerText = "ESP Offline";
+                    document.getElementById('uptimeTxt').innerText = "ESP Uptime: --";
                 }
             } else if (topic === commandTopic || topic === controlTopic) {
                 if (payloadStr === "RELAY2_ON" || payloadStr === "RELAY1_ON") {
@@ -225,6 +257,8 @@
                     const pos = Math.min(100, Math.max(0, Number(payloadStr)));
                     document.getElementById('posLabel').innerText = pos + '%';
                 }
+            } else if (topic === uptimeTopic) {
+                document.getElementById('uptimeTxt').innerText = "ESP Uptime: " + payloadStr;
             } else if (topic === statusTopic) {
                 try {
                     const data = JSON.parse(payloadStr);
@@ -235,6 +269,9 @@
                     if (data.position !== undefined) {
                         const pos = Math.min(100, Math.max(0, Number(data.position)));
                         document.getElementById('posLabel').innerText = pos + '%';
+                    }
+                    if (data.uptime !== undefined) {
+                        document.getElementById('uptimeTxt').innerText = "ESP Uptime: " + data.uptime;
                     }
                     if (data.motorState !== undefined) {
                         if (data.motorState === "stopped") {
@@ -253,7 +290,7 @@
                 }
             }
 
-            // Automatic Client-Side Motor Cutoff: If pulse count matches or exceeds target, send STOP
+            // Automatic Client-Side Motor Cutoff
             if (isMoving && targetPulses > 0) {
                 const stateTxt = document.getElementById('stateLabel').innerText;
                 const isForward = stateTxt.includes("RELAY 1") || stateTxt.includes("OPEN");
@@ -279,6 +316,15 @@
             if (!isNaN(cmd)) {
                 mqttClient.publish(controlTopic, cmd, { qos: 0, retain: retain });
             }
+        }
+    }
+
+    function rebootESP() {
+        if (confirm("Are you sure you want to reboot the ESP32 controller?")) {
+            publishCmd("REBOOT", false);
+            document.getElementById('stateLabel').innerText = "REBOOTING...";
+            document.getElementById('uptimeTxt').innerText = "ESP Uptime: Rebooting...";
+            console.log("Sent REBOOT command to ESP32!");
         }
     }
 
