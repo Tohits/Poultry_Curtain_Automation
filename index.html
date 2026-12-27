@@ -1,676 +1,571 @@
-```html
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Poultry Curtain Control Dashboard</title>
 
-  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 
-  <style>
-    * { box-sizing: border-box; }
+\<!DOCTYPE html>
 
-    body {
-      margin: 0;
-      min-height: 100vh;
-      padding: 20px;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      font-family: Arial, sans-serif;
-      background: #0f172a;
-      color: #f8fafc;
-    }
+\<html lang="en"> \<head> \<meta charset="UTF-8"> \<meta name="viewport" content="width=device-width, initial-scale=1.0"> \<title>Poultry Curtain Control Dashboard\</title>
 
-    .container {
-      width: 100%;
-      max-width: 440px;
-      padding: 28px;
-      border-radius: 18px;
-      background: #1e293b;
-      border: 1px solid #334155;
-      box-shadow: 0 12px 35px rgba(0,0,0,.35);
-      text-align: center;
-    }
+\<script src="[https://unpkg.com/mqtt/dist/mqtt.min.js](https://unpkg.com/mqtt/dist/mqtt.min.js)">\</script>
 
-    h2 { color: #10b981; margin: 0 0 8px; }
-    .subtitle { color: #94a3b8; font-size: 13px; margin-bottom: 22px; }
+\<style> \* { box-sizing: border-box; }  body {     font-family: 'Segoe UI', Arial, sans-serif;     background: #0f172a;     color: #f8fafc;     display: flex;     justify-content: center;     align-items: center;     min-height: 100vh;     margin: 0;     padding: 15px; }  .container {     background: #1e293b;     border: 1px solid #334155;     padding: 28px;     border-radius: 16px;     box-shadow: 0 10px 25px rgba(0,0,0,.4);     text-align: center;     width: 100%;     max-width: 430px; }  h2 {     margin: 0 0 7px;     color: #10b981;     font-size: 23px; }  .subtitle {     color: #94a3b8;     font-size: 13px;     margin-bottom: 22px; }  .connection-panel {     display: flex;     justify-content: center;     gap: 10px;     flex-wrap: wrap;     margin-bottom: 18px; }  .status-badge {     display: inline-flex;     align-items: center;     gap: 7px;     font-size: 11px;     font-weight: bold;     padding: 8px 12px;     border-radius: 20px;     background: #0f172a;     border: 1px solid #334155; }  .dot {     width: 9px;     height: 9px;     border-radius: 50%;     background: #ef4444; }  .dot.online {     background: #10b981;     box-shadow: 0 0 8px #10b981; }  .dot.active {     background: #3b82f6;     box-shadow: 0 0 8px #3b82f6; }  .uptime {     font-size: 12px;     color: #94a3b8;     margin: 12px 0 18px; }  .position-label {     font-size: 52px;     font-weight: 800;     color: #10b981;     font-family: monospace;     margin: 8px 0; }  .target-label {     font-size: 13px;     color: #94a3b8;     margin-bottom: 12px; }  .pulse-label {     font-size: 14px;     color: #10b981;     font-family: monospace;     font-weight: bold;     margin-bottom: 12px; }  .state-label {     font-size: 17px;     font-weight: bold;     color: #3b82f6;     margin: 12px 0;     min-height: 24px; }  .fault-label {     color: #ef4444;     font-size: 12px;     font-weight: bold;     margin: 8px 0;     min-height: 16px; }  input[type="range"] {     width: 100%;     height: 10px;     accent-color: #10b981;     cursor: pointer;     margin: 20px 0 10px; }  .slider-labels {     display: flex;     justify-content: space-between;     font-size: 10px;     color: #94a3b8;     font-family: monospace; }  .target-buttons {     display: grid;     grid-template-columns: repeat(4, 1fr);     gap: 7px;     margin-top: 20px; }  .target-buttons button {     padding: 10px 4px;     border: 1px solid #475569;     border-radius: 7px;     background: #334155;     color: white;     font-weight: bold;     cursor: pointer; }  .target-buttons button\:hover {     background: #0f766e; }  .stop-button {     width: 100%;     padding: 13px;     margin-top: 18px;     border: none;     border-radius: 8px;     background: #dc2626;     color: white;     font-size: 14px;     font-weight: bold;     cursor: pointer; }  .stop-button\:hover {     background: #b91c1c; }  .login-panel {     margin-top: 22px;     padding-top: 18px;     border-top: 1px solid #334155; }  .login-panel input {     width: 100%;     padding: 11px;     margin: 6px 0;     border-radius: 7px;     border: 1px solid #475569;     background: #0f172a;     color: white;     outline: none; }  .connect-button {     width: 100%;     padding: 11px;     margin-top: 8px;     background: #059669;     color: white;     border: none;     border-radius: 7px;     font-weight: bold;     cursor: pointer; }  .connect-button\:hover {     background: #047857; }  .small-note {     color: #64748b;     font-size: 10px;     margin-top: 15px; } \</style>
 
-    .badge-row {
-      display: flex;
-      justify-content: center;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-bottom: 24px;
-    }
+\</head>
 
-    .badge {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      padding: 8px 12px;
-      border-radius: 20px;
-      background: #0f172a;
-      border: 1px solid #334155;
-      font-size: 11px;
-      font-weight: bold;
-    }
+\<body>
 
-    .dot {
-      width: 9px;
-      height: 9px;
-      border-radius: 50%;
-      background: #ef4444;
-    }
+\<div class="container">
 
-    .dot.online { background: #10b981; }
-    .dot.active { background: #3b82f6; }
+```
+<h2>Curtain Control Dashboard</h2>
+<div class="subtitle">HiveMQ Cloud · ESP32 Live Monitoring</div>
 
-    .position-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
-      margin-bottom: 20px;
-    }
-
-    .position-card {
-      padding: 16px 8px;
-      border-radius: 12px;
-      background: #0f172a;
-      border: 1px solid #334155;
-    }
-
-    .position-title {
-      color: #94a3b8;
-      font-size: 12px;
-      margin-bottom: 8px;
-    }
-
-    .position-value {
-      font-size: 36px;
-      font-weight: 800;
-      font-family: monospace;
-    }
-
-    #actualPosition { color: #10b981; }
-    #targetPosition { color: #60a5fa; }
-
-    .pulse {
-      color: #10b981;
-      font-family: monospace;
-      font-size: 13px;
-      font-weight: bold;
-      margin: 12px 0;
-    }
-
-    .state {
-      font-size: 16px;
-      font-weight: bold;
-      color: #60a5fa;
-      margin: 16px 0;
-    }
-
-    .slider-heading {
-      display: flex;
-      justify-content: space-between;
-      color: #cbd5e1;
-      font-size: 13px;
-      margin-top: 25px;
-    }
-
-    input[type="range"] {
-      width: 100%;
-      margin: 18px 0 8px;
-      accent-color: #10b981;
-      cursor: pointer;
-    }
-
-    .slider-labels {
-      display: flex;
-      justify-content: space-between;
-      color: #94a3b8;
-      font-size: 10px;
-    }
-
-    button {
-      width: 100%;
-      padding: 13px;
-      margin-top: 22px;
-      border: none;
-      border-radius: 9px;
-      background: #dc2626;
-      color: white;
-      font-size: 15px;
-      font-weight: bold;
-      cursor: pointer;
-    }
-
-    button:disabled {
-      opacity: .45;
-      cursor: not-allowed;
-    }
-
-    .footer {
-      color: #64748b;
-      font-size: 11px;
-      margin-top: 20px;
-    }
-
-    .fault {
-      display: none;
-      padding: 10px;
-      margin-top: 14px;
-      border-radius: 8px;
-      color: #fecaca;
-      background: #7f1d1d;
-      font-size: 12px;
-    }
-  </style>
-</head>
-
-<body>
-
-<div class="container">
-
-  <h2>Poultry Curtain Control</h2>
-  <div class="subtitle">ESP32 • HiveMQ Cloud Live Monitoring</div>
-
-  <div class="badge-row">
-    <div class="badge">
-      <span class="dot" id="mqttDot"></span>
-      <span id="mqttText">MQTT Offline</span>
+<div class="connection-panel">
+    <div class="status-badge">
+        <span class="dot" id="mqttDot"></span>
+        <span id="mqttTxt">MQTT Offline</span>
     </div>
 
-    <div class="badge">
-      <span class="dot" id="espDot"></span>
-      <span id="espText">ESP Offline</span>
+    <div class="status-badge">
+        <span class="dot" id="espDot"></span>
+        <span id="espTxt">ESP Offline</span>
     </div>
-  </div>
+</div>
 
-  <div class="position-grid">
+<div class="uptime" id="wifiTxt">Wi-Fi: Not available from current firmware</div>
 
-    <div class="position-card">
-      <div class="position-title">ACTUAL POSITION</div>
-      <div class="position-value" id="actualPosition">0%</div>
-    </div>
+<div class="position-label" id="posLabel">0%</div>
+<div class="target-label" id="targetLabel">Target: --%</div>
 
-    <div class="position-card">
-      <div class="position-title">TARGET POSITION</div>
-      <div class="position-value" id="targetPosition">0%</div>
-    </div>
+<div class="pulse-label" id="pulseTxt">Encoder: 0 / 200</div>
 
-  </div>
+<div class="state-label" id="stateLabel">STOPPED</div>
+<div class="fault-label" id="faultLabel"></div>
 
-  <div class="pulse" id="pulseText">
-    Encoder: 0 / 200 counts
-  </div>
-
-  <div class="state" id="motorState">
-    STOPPED
-  </div>
-
-  <div class="slider-heading">
-    <span>Set Curtain Position</span>
-    <strong id="sliderValue">0%</strong>
-  </div>
-
-  <input
+<input
     type="range"
     id="curtainSlider"
     min="0"
     max="100"
-    step="1"
     value="0"
-  >
+>
 
-  <div class="slider-labels">
+<div class="slider-labels">
     <span>0% CLOSE</span>
     <span>25%</span>
     <span>50%</span>
     <span>75%</span>
     <span>100% OPEN</span>
-  </div>
-
-  <button id="stopButton" disabled>STOP CURTAIN</button>
-
-  <div class="fault" id="faultBox"></div>
-
-  <div class="footer">
-    Live encoder feedback • Automatic target control by ESP32
-  </div>
-
 </div>
 
-<script>
-"use strict";
+<div class="target-buttons">
+    <button onclick="setTarget(0)">0%</button>
+    <button onclick="setTarget(30)">30%</button>
+    <button onclick="setTarget(70)">70%</button>
+    <button onclick="setTarget(100)">100%</button>
+</div>
 
-/* =====================================================
-   1. MQTT CONFIGURATION
+<button class="stop-button" onclick="stopCurtain()">
+    STOP MOTOR
+</button>
 
-   Use a dedicated, restricted HiveMQ dashboard account.
-   Do not use your ESP32 administrator credentials here.
-   ===================================================== */
+<div class="login-panel">
+    <input
+        type="text"
+        id="mqttUsername"
+        value="tohits"
+        placeholder="MQTT Username"
+        autocomplete="username"
+    >
 
-const MQTT_CONFIG = {
-  brokerUrl: "wss://YOUR_CLUSTER_URL:8884/mqtt",
-  username: "YOUR_DASHBOARD_USERNAME",
-  password: "YOUR_DASHBOARD_PASSWORD"
-};
+    <input
+        type="password"
+        id="mqttPassword"
+        placeholder="MQTT Password"
+        autocomplete="current-password"
+    >
 
-/* =====================================================
-   2. MQTT TOPICS
-   ===================================================== */
+    <button class="connect-button" onclick="connectMQTT()">
+        CONNECT TO HIVEMQ
+    </button>
+</div>
+
+<div class="small-note">
+    Encoder scale: 0–200 counts · 2 counts = 1%
+</div>
+```
+
+\</div>
+
+\<script>
+
+// ==========================================
+// HIVEMQ CLOUD CONFIGURATION
+// ==========================================
+
+const brokerUrl =
+&#x20;   "wss\://93bad3def29641e399de9a7b9c676613.s1.eu.hivemq.cloud:8884/mqtt";
 
 const TOPICS = {
-  command:   "curtain/command",
-  status:    "curtain/status",
-  pulses:    "curtain/pulses",
-  position:  "curtain/position",
-  espStatus: "curtain/esp_status"
+&#x20;   command: "curtain/command",
+&#x20;   control: "curtain/control",
+&#x20;   status: "curtain/status",
+&#x20;   pulses: "curtain/pulses",
+&#x20;   position: "curtain/position",
+&#x20;   espStatus: "curtain/esp_status"
 };
 
-/* =====================================================
-   3. ENCODER CONFIGURATION
-
-   Matches the current ESP32 firmware:
-   200 counts = 100%
-   2 counts = 1%
-   ===================================================== */
-
-const MAX_COUNTS = 200;
-const COUNTS_PER_PERCENT = 2;
-
-/* =====================================================
-   4. DASHBOARD STATE
-   ===================================================== */
+const MAX_PULSES = 200;
+const ESP_TIMEOUT = 4000;
 
 let mqttClient = null;
 
-let actualPulses = 0;
-let actualPercent = 0;
-let targetPercent = 0;
+let currentPulses = 0;
+let currentPosition = 0;
+let targetPosition = null;
 
-let lastEspTelemetryAt = 0;
-let espReportedOnline = false;
+let lastEspMessage = 0;
+let sliderBeingUsed = false;
+let reconnectTimer = null;
 
-let userIsDragging = false;
-let lastStatusReceivedAt = 0;
 
-/* =====================================================
-   5. HTML ELEMENTS
-   ===================================================== */
+// ==========================================
+// HTML ELEMENTS
+// ==========================================
 
-const el = {
-  mqttDot: document.getElementById("mqttDot"),
-  mqttText: document.getElementById("mqttText"),
+const mqttDot = document.getElementById("mqttDot");
+const mqttTxt = document.getElementById("mqttTxt");
 
-  espDot: document.getElementById("espDot"),
-  espText: document.getElementById("espText"),
+const espDot = document.getElementById("espDot");
+const espTxt = document.getElementById("espTxt");
 
-  actualPosition: document.getElementById("actualPosition"),
-  targetPosition: document.getElementById("targetPosition"),
+const posLabel = document.getElementById("posLabel");
+const targetLabel = document.getElementById("targetLabel");
+const pulseTxt = document.getElementById("pulseTxt");
 
-  pulseText: document.getElementById("pulseText"),
-  motorState: document.getElementById("motorState"),
+const stateLabel = document.getElementById("stateLabel");
+const faultLabel = document.getElementById("faultLabel");
 
-  slider: document.getElementById("curtainSlider"),
-  sliderValue: document.getElementById("sliderValue"),
+const slider = document.getElementById("curtainSlider");
 
-  stopButton: document.getElementById("stopButton"),
-  faultBox: document.getElementById("faultBox")
-};
 
-/* =====================================================
-   6. DISPLAY FUNCTIONS
-   ===================================================== */
-
-function setMqttStatus(online, message) {
-  el.mqttDot.className = online ? "dot online" : "dot";
-  el.mqttText.textContent = message;
-
-  el.stopButton.disabled = !online;
-}
-
-function setEspStatus(online) {
-  el.espDot.className = online ? "dot active" : "dot";
-  el.espText.textContent = online ? "ESP32 ONLINE" : "ESP OFFLINE";
-}
-
-function updateActualPosition(percent) {
-  actualPercent = clamp(percent, 0, 100);
-  el.actualPosition.textContent = actualPercent + "%";
-}
-
-function updateTargetPosition(percent) {
-  targetPercent = clamp(percent, 0, 100);
-
-  el.targetPosition.textContent = targetPercent + "%";
-
-  if (!userIsDragging) {
-    el.slider.value = targetPercent;
-    el.sliderValue.textContent = targetPercent + "%";
-  }
-}
-
-function updatePulseDisplay(count) {
-  actualPulses = clamp(count, 0, MAX_COUNTS);
-
-  el.pulseText.textContent =
-    "Encoder: " + actualPulses + " / " + MAX_COUNTS + " counts";
-}
-
-function updateMotorState(state) {
-  const states = {
-    stopped: "STOPPED",
-    relay1: "RELAY 1 ON - OPENING",
-    relay2: "RELAY 2 ON - CLOSING"
-  };
-
-  el.motorState.textContent =
-    states[String(state).toLowerCase()] || String(state).toUpperCase();
-}
-
-function showFault(message) {
-  if (message === false || message === null || message === "") {
-    el.faultBox.style.display = "none";
-    el.faultBox.textContent = "";
-    return;
-  }
-
-  if (message === true) {
-    message = "ESP32 reports a fault. Check Serial Monitor.";
-  }
-
-  el.faultBox.textContent = "FAULT: " + message;
-  el.faultBox.style.display = "block";
-}
-
-function clamp(value, min, max) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return min;
-  return Math.min(max, Math.max(min, n));
-}
-
-/* =====================================================
-   7. ESP32 TELEMETRY HANDLING
-   ===================================================== */
-
-function markEspTelemetry() {
-  lastEspTelemetryAt = Date.now();
-  espReportedOnline = true;
-  setEspStatus(true);
-}
-
-function handleStatusMessage(payload) {
-  let data;
-
-  try {
-    data = JSON.parse(payload);
-  } catch (error) {
-    console.error("Invalid status JSON:", payload);
-    return;
-  }
-
-  lastStatusReceivedAt = Date.now();
-  markEspTelemetry();
-
-  // Actual encoder-derived position
-  if (data.position !== undefined) {
-    updateActualPosition(data.position);
-  }
-
-  // Encoder count
-  if (data.pulses !== undefined) {
-    updatePulseDisplay(data.pulses);
-  }
-
-  // Target position reported by ESP32
-  if (data.targetPosition !== undefined) {
-    updateTargetPosition(data.targetPosition);
-  }
-
-  // Motor state
-  if (data.motorState !== undefined) {
-    updateMotorState(data.motorState);
-  }
-
-  // Fault information
-  if (data.fault !== undefined) {
-    showFault(data.fault);
-  }
-}
-
-/* =====================================================
-   8. MQTT MESSAGE HANDLER
-   ===================================================== */
-
-function handleMqttMessage(topic, message) {
-  const payload = message.toString().trim();
-
-  console.log("MQTT:", topic, payload);
-
-  if (topic === TOPICS.espStatus) {
-    if (payload.toLowerCase() === "online") {
-      markEspTelemetry();
-    } else {
-      espReportedOnline = false;
-      setEspStatus(false);
-    }
-    return;
-  }
-
-  if (topic === TOPICS.status) {
-    handleStatusMessage(payload);
-    return;
-  }
-
-  if (topic === TOPICS.pulses) {
-    if (/^\d+$/.test(payload)) {
-      markEspTelemetry();
-      updatePulseDisplay(Number(payload));
-    }
-    return;
-  }
-
-  if (topic === TOPICS.position) {
-    if (/^\d+(\.\d+)?$/.test(payload)) {
-      markEspTelemetry();
-      updateActualPosition(Number(payload));
-    }
-  }
-}
-
-/* =====================================================
-   9. MQTT CONNECTION
-   ===================================================== */
+// ==========================================
+// MQTT CONNECTION
+// ==========================================
 
 function connectMQTT() {
-  if (mqttClient) {
-    try {
-      mqttClient.end(true);
-    } catch (error) {
-      console.error(error);
-    }
-  }
 
-  setMqttStatus(false, "CONNECTING...");
-  setEspStatus(false);
+&#x20;   const username =
+&#x20;       document.getElementById("mqttUsername").value.trim();
 
-  const options = {
-    clientId: "CurtainDashboard_" +
-      Math.random().toString(16).substring(2, 12),
+&#x20;   const password =
+&#x20;       document.getElementById("mqttPassword").value;
 
-    username: MQTT_CONFIG.username,
-    password: MQTT_CONFIG.password,
+&#x20;   if (!username || !password) {
+&#x20;       alert("Please enter your MQTT username and password.");
+&#x20;       return;
+&#x20;   }
 
-    clean: true,
-    connectTimeout: 10000,
-    reconnectPeriod: 3000,
-    keepalive: 30
-  };
+&#x20;   if (typeof mqtt === "undefined") {
+&#x20;       alert("MQTT.js library failed to load. Check your internet connection.");
+&#x20;       return;
+&#x20;   }
 
-  mqttClient = mqtt.connect(MQTT_CONFIG.brokerUrl, options);
+&#x20;   if (mqttClient) {
+&#x20;       try {
+&#x20;           mqttClient.end(true);
+&#x20;       } catch (e) {}
+&#x20;   }
 
-  mqttClient.on("connect", function() {
-    console.log("MQTT Connected");
+&#x20;   mqttTxt.innerText = "Connecting...";
+&#x20;   mqttDot.className = "dot";
 
-    setMqttStatus(true, "HIVEMQ ONLINE");
+&#x20;   const clientId =
+&#x20;       "web_dashboard\_" +
+&#x20;       Math.random().toString(16).substring(2, 12);
 
-    mqttClient.subscribe(
-      [
-        TOPICS.status,
-        TOPICS.pulses,
-        TOPICS.position,
-        TOPICS.espStatus
-      ],
-      { qos: 0 },
-      function(error) {
-        if (error) {
-          console.error("Subscribe error:", error);
-        } else {
-          console.log("Telemetry subscriptions active");
-        }
-      }
-    );
-  });
+&#x20;   mqttClient = mqtt.connect(brokerUrl, {
+&#x20;       clientId: clientId,
+&#x20;       username: username,
+&#x20;       password: password,
+&#x20;       clean: true,
+&#x20;       reconnectPeriod: 3000,
+&#x20;       connectTimeout: 10000,
+&#x20;       keepalive: 30
+&#x20;   });
 
-  mqttClient.on("message", handleMqttMessage);
+&#x20;   mqttClient.on("connect", function() {
 
-  mqttClient.on("reconnect", function() {
-    setMqttStatus(false, "RECONNECTING...");
-  });
+&#x20;       console.log("HiveMQ connected.");
 
-  mqttClient.on("offline", function() {
-    setMqttStatus(false, "MQTT OFFLINE");
-    setEspStatus(false);
-  });
+&#x20;       mqttDot.className = "dot online";
+&#x20;       mqttTxt.innerText = "HiveMQ Online";
 
-  mqttClient.on("close", function() {
-    setMqttStatus(false, "MQTT OFFLINE");
-    setEspStatus(false);
-  });
+&#x20;       mqttClient.subscribe(
+&#x20;           [
+&#x20;               TOPICS.status,
+&#x20;               TOPICS.pulses,
+&#x20;               TOPICS.position,
+&#x20;               TOPICS.espStatus
+&#x20;           ],
+&#x20;           function(err) {
 
-  mqttClient.on("error", function(error) {
-    console.error("MQTT Error:", error);
-    setMqttStatus(false, "CONNECTION ERROR");
-  });
+&#x20;               if (err) {
+&#x20;                   console.error("Subscribe error:", err);
+&#x20;                   return;
+&#x20;               }
+
+&#x20;               console.log("Telemetry subscriptions active.");
+&#x20;           }
+&#x20;       );
+&#x20;   });
+
+&#x20;   mqttClient.on("reconnect", function() {
+&#x20;       mqttTxt.innerText = "Reconnecting...";
+&#x20;       mqttDot.className = "dot";
+&#x20;   });
+
+&#x20;   mqttClient.on("error", function(err) {
+&#x20;       console.error("MQTT error:", err);
+&#x20;       mqttTxt.innerText = "Connection Error";
+&#x20;       mqttDot.className = "dot";
+&#x20;   });
+
+&#x20;   mqttClient.on("offline", function() {
+&#x20;       mqttTxt.innerText = "MQTT Offline";
+&#x20;       mqttDot.className = "dot";
+&#x20;       setEspOffline();
+&#x20;   });
+
+&#x20;   mqttClient.on("close", function() {
+&#x20;       mqttTxt.innerText = "MQTT Offline";
+&#x20;       mqttDot.className = "dot";
+&#x20;       setEspOffline();
+&#x20;   });
+
+&#x20;   mqttClient.on("message", function(topic, message) {
+
+&#x20;       const payload = message.toString().trim();
+
+&#x20;       console.log("MQTT:", topic, payload);
+
+&#x20;       lastEspMessage = Date.now();
+
+&#x20;       if (topic === TOPICS.espStatus) {
+&#x20;           handleEspStatus(payload);
+&#x20;       }
+
+&#x20;       else if (topic === TOPICS.pulses) {
+&#x20;           updatePulses(payload);
+&#x20;       }
+
+&#x20;       else if (topic === TOPICS.position) {
+&#x20;           updatePosition(payload);
+&#x20;       }
+
+&#x20;       else if (topic === TOPICS.status) {
+&#x20;           handleStatusJSON(payload);
+&#x20;       }
+&#x20;   });
 }
 
-/* =====================================================
-   10. SEND SLIDER TARGET
 
-   Only one numeric target is published.
-   ESP32 firmware decides which relay to activate.
-   ===================================================== */
+// ==========================================
+// ESP STATUS
+// ==========================================
 
-function publishTarget(percent) {
-  if (!mqttClient || !mqttClient.connected) {
-    alert("MQTT is not connected. Please wait.");
-    return;
-  }
+function handleEspStatus(payload) {
 
-  const target = Math.round(clamp(percent, 0, 100));
+&#x20;   const status = payload.toLowerCase();
 
-  // Update target display only.
-  // Do NOT change actual encoder position.
-  updateTargetPosition(target);
+&#x20;   if (status === "online") {
 
-  const command = String(target);
+&#x20;       espDot.className = "dot active";
+&#x20;       espTxt.innerText = "ESP Online";
 
-  mqttClient.publish(
-    TOPICS.command,
-    command,
-    { qos: 0, retain: false },
-    function(error) {
-      if (error) {
-        console.error("Target publish failed:", error);
-        alert("Could not send target to ESP32.");
-      } else {
-        console.log("Target sent:", target + "%");
-      }
-    }
-  );
+&#x20;   } else {
+
+&#x20;       setEspOffline();
+&#x20;   }
 }
 
-/* =====================================================
-   11. SLIDER EVENTS
-   ===================================================== */
 
-el.slider.addEventListener("input", function() {
-  userIsDragging = true;
+function setEspOffline() {
 
-  const value = Number(this.value);
+&#x20;   espDot.className = "dot";
+&#x20;   espTxt.innerText = "ESP Offline";
+}
 
-  // Only update slider preview and target display.
-  el.sliderValue.textContent = value + "%";
-  el.targetPosition.textContent = value + "%";
+
+// ==========================================
+// ENCODER PULSES
+// ==========================================
+
+function updatePulses(value) {
+
+&#x20;   const pulses = Number(value);
+
+&#x20;   if (!Number.isFinite(pulses)) return;
+
+&#x20;   currentPulses = Math.max(
+&#x20;       0,
+&#x20;       Math.min(MAX_PULSES, pulses)
+&#x20;   );
+
+&#x20;   pulseTxt.innerText =
+&#x20;       "Encoder: " + currentPulses + " / " + MAX_PULSES;
+}
+
+
+// ==========================================
+// POSITION UPDATE
+// ==========================================
+
+function updatePosition(value) {
+
+&#x20;   const position = Number(value);
+
+&#x20;   if (!Number.isFinite(position)) return;
+
+&#x20;   currentPosition = Math.max(
+&#x20;       0,
+&#x20;       Math.min(100, position)
+&#x20;   );
+
+&#x20;   posLabel.innerText =
+&#x20;       Math.round(currentPosition) + "%";
+
+&#x20;   // Do not move slider while user is dragging it.
+&#x20;   if (!sliderBeingUsed) {
+&#x20;       slider.value = currentPosition;
+&#x20;   }
+}
+
+
+// ==========================================
+// STATUS JSON FROM ESP32
+// ==========================================
+
+function handleStatusJSON(payload) {
+
+&#x20;   try {
+
+&#x20;       const data = JSON.parse(payload);
+
+&#x20;       if (data.position !== undefined) {
+&#x20;           updatePosition(data.position);
+&#x20;       }
+
+&#x20;       if (data.pulses !== undefined) {
+&#x20;           updatePulses(data.pulses);
+&#x20;       }
+
+&#x20;       if (data.targetPosition !== undefined) {
+
+&#x20;           targetPosition = Number(data.targetPosition);
+
+&#x20;           targetLabel.innerText =
+&#x20;               "Target: " + targetPosition + "%";
+&#x20;       }
+
+&#x20;       if (data.motorState !== undefined) {
+
+&#x20;           if (data.motorState === "stopped") {
+
+&#x20;               stateLabel.innerText = "STOPPED";
+&#x20;               stateLabel.style.color = "#3b82f6";
+
+&#x20;           }
+
+&#x20;           else if (data.motorState === "relay1") {
+
+&#x20;               stateLabel.innerText = "OPENING - RELAY 1";
+&#x20;               stateLabel.style.color = "#10b981";
+
+&#x20;           }
+
+&#x20;           else if (data.motorState === "relay2") {
+
+&#x20;               stateLabel.innerText = "CLOSING - RELAY 2";
+&#x20;               stateLabel.style.color = "#f59e0b";
+&#x20;           }
+&#x20;       }
+
+&#x20;       if (data.fault === true) {
+
+&#x20;           faultLabel.innerText =
+&#x20;               "FAULT DETECTED - Check ESP32";
+
+&#x20;       } else {
+
+&#x20;           faultLabel.innerText = "";
+&#x20;       }
+
+&#x20;   } catch (error) {
+
+&#x20;       console.error("Invalid status JSON:", error);
+&#x20;   }
+}
+
+
+// ==========================================
+// PUBLISH MQTT COMMAND
+// ==========================================
+
+function publishMessage(topic, message) {
+
+&#x20;   if (!mqttClient || !mqttClient.connected) {
+
+&#x20;       alert("MQTT is not connected!");
+&#x20;       return false;
+&#x20;   }
+
+&#x20;   mqttClient.publish(
+&#x20;       topic,
+&#x20;       String(message),
+&#x20;       {
+&#x20;           qos: 0,
+&#x20;           retain: false
+&#x20;       },
+&#x20;       function(err) {
+
+&#x20;           if (err) {
+&#x20;               console.error("Publish failed:", err);
+&#x20;           } else {
+&#x20;               console.log("Published:", topic, message);
+&#x20;           }
+&#x20;       }
+&#x20;   );
+
+&#x20;   return true;
+}
+
+
+// ==========================================
+// SET CURTAIN TARGET
+// ==========================================
+
+function setTarget(percent) {
+
+&#x20;   percent = Math.max(
+&#x20;       0,
+&#x20;       Math.min(100, Number(percent))
+&#x20;   );
+
+&#x20;   if (!Number.isFinite(percent)) return;
+
+&#x20;   slider.value = percent;
+&#x20;   targetLabel.innerText = "Target: " + percent + "%";
+
+&#x20;   // Firmware accepts numeric percentage commands on BOTH topics.
+&#x20;   // Duplicate targets are handled by the firmware.
+&#x20;   if (!publishMessage(TOPICS.command, percent)) {
+&#x20;       return;
+&#x20;   }
+
+&#x20;   publishMessage(TOPICS.control, percent);
+
+&#x20;   console.log("New target sent:", percent + "%");
+}
+
+
+// ==========================================
+// STOP MOTOR
+// ==========================================
+
+function stopCurtain() {
+
+&#x20;   if (!mqttClient || !mqttClient.connected) {
+&#x20;       alert("MQTT is not connected!");
+&#x20;       return;
+&#x20;   }
+
+&#x20;   publishMessage(TOPICS.command, "STOP");
+&#x20;   publishMessage(TOPICS.control, "STOP");
+
+&#x20;   stateLabel.innerText = "STOP COMMAND SENT";
+&#x20;   stateLabel.style.color = "#ef4444";
+
+&#x20;   console.log("STOP command sent.");
+}
+
+
+// ==========================================
+// SLIDER HANDLING
+// ==========================================
+
+slider.addEventListener("pointerdown", function() {
+&#x20;   sliderBeingUsed = true;
 });
 
-el.slider.addEventListener("change", function() {
-  const value = Number(this.value);
-
-  userIsDragging = false;
-
-  publishTarget(value);
+slider.addEventListener("touchstart", function() {
+&#x20;   sliderBeingUsed = true;
 });
 
-/* =====================================================
-   12. STOP BUTTON
-   ===================================================== */
+slider.addEventListener("input", function() {
 
-el.stopButton.addEventListener("click", function() {
-  if (!mqttClient || !mqttClient.connected) {
-    alert("MQTT is not connected.");
-    return;
-  }
+&#x20;   const value = Number(this.value);
 
-  mqttClient.publish(
-    TOPICS.command,
-    "STOP",
-    { qos: 0, retain: false },
-    function(error) {
-      if (error) {
-        console.error("STOP publish failed:", error);
-      } else {
-        console.log("STOP command sent");
-      }
-    }
-  );
+&#x20;   // Preview only; do not send motor commands while dragging.
+&#x20;   posLabel.innerText = value + "%";
 });
 
-/* =====================================================
-   13. ESP HEARTBEAT WATCHDOG
+function releaseSlider() {
 
-   Firmware currently publishes telemetry every 500 ms.
-   If no telemetry arrives for 5 seconds, show ESP offline.
-   ===================================================== */
+&#x20;   if (!sliderBeingUsed) return;
+
+&#x20;   sliderBeingUsed = false;
+
+&#x20;   const target = Number(slider.value);
+
+&#x20;   setTarget(target);
+}
+
+slider.addEventListener("change", releaseSlider);
+
+slider.addEventListener("pointerup", function() {
+&#x20;   // Change event normally sends the target.
+&#x20;   sliderBeingUsed = false;
+});
+
+slider.addEventListener("touchend", function() {
+&#x20;   sliderBeingUsed = false;
+});
+
+
+// ==========================================
+// ESP HEARTBEAT MONITOR
+// ==========================================
 
 setInterval(function() {
-  if (!mqttClient || !mqttClient.connected) {
-    setEspStatus(false);
-    return;
-  }
 
-  const age = Date.now() - lastEspTelemetryAt;
+&#x20;   if (!mqttClient || !mqttClient.connected) {
+&#x20;       setEspOffline();
+&#x20;       return;
+&#x20;   }
 
-  if (!espReportedOnline || age > 5000) {
-    setEspStatus(false);
-  } else {
-    setEspStatus(true);
-  }
+&#x20;   if (
+&#x20;       lastEspMessage === 0 ||
+&#x20;       Date.now() - lastEspMessage > ESP_TIMEOUT
+&#x20;   ) {
+&#x20;       setEspOffline();
+&#x20;   }
+
 }, 1000);
 
-/* =====================================================
-   14. START DASHBOARD
-   ===================================================== */
 
-window.addEventListener("load", function() {
-  connectMQTT();
+// ==========================================
+// INITIAL STATE
+// ==========================================
+
+window\.addEventListener("load", function() {
+
+&#x20;   console.log("Curtain Dashboard Loaded.");
+
+&#x20;   // No automatic MQTT connection because the password
+&#x20;   // is intentionally entered by the user at runtime.
+
 });
 
-</script>
+\</script>
 
-</body>
-</html>
-```
+\</body>
+\</html>
